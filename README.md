@@ -78,8 +78,5 @@ The macOS paths of `fathom-files` and `fathom-changes` have not been tried on a 
 
 ## License
 
-Apache License 2.0, except `mods/markdown-viewer`, which is
-[herdr-markdown](https://github.com/jgrecoarroyo/herdr-markdown) by Juan Greco, unchanged, under the
-MIT license in its folder. The `fathom-*` mods that extend Herdr's shipped ones carry an unchanged copy
-of the shipped `mods/<name>/main.js` as `base.js` (herdr-app, Apache License 2.0); `fathom-menu` is a
-modified copy of the shipped menu; the top of each `main.js` says what changed.
+Apache License 2.0. `mods/markdown-viewer` is [herdr-markdown](https://github.com/jgrecoarroyo/herdr-markdown)
+by Juan Greco, MIT.
