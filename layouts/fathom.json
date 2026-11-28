@@ -1,0 +1,254 @@
+{
+  "id": "root",
+  "type": "row",
+  "link_handlers": [
+    "fathom-md-link",
+    "fathom-image-view"
+  ],
+  "terminal_menu": "fathom-menu",
+  "titlebar": "none",
+  "traffic_lights": [
+    12,
+    16
+  ],
+  "preview": "layouts/fathom.svg",
+  "theme": "fathom",
+  "window_blur": false,
+  "colors": {
+    "background": "#15308f00",
+    "canvas": "#15308fff",
+    "chrome": "#224ac000"
+  },
+  "background": "canvas",
+  "terminal_padding": [
+    14,
+    12
+  ],
+  "terminal_opacity": 0,
+  "divider": {
+    "width": 1,
+    "color": "border"
+  },
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": {
+        "px": 268
+      },
+      "min": 44,
+      "max": 480,
+      "resizable": false,
+      "children": [
+        {
+          "id": "brand",
+          "type": "block",
+          "size": {
+            "px": 46
+          },
+          "window_drag": true,
+          "content": {
+            "mod": "workspace-chrome"
+          }
+        },
+        {
+          "id": "sidebar-lists",
+          "type": "column",
+          "children": [
+            {
+              "id": "spaces",
+              "type": "block",
+              "size": {
+                "weight": 1
+              },
+              "min": 90,
+              "content": {
+                "mod": "fathom-spaces"
+              }
+            },
+            {
+              "id": "agents",
+              "type": "block",
+              "size": {
+                "weight": 1
+              },
+              "min": 90,
+              "content": {
+                "mod": "fathom-agents"
+              }
+            }
+          ]
+        },
+        {
+          "id": "sidebar-footer",
+          "type": "block",
+          "size": {
+            "px": 69
+          },
+          "content": {
+            "mod": "workspace-chrome",
+            "props": {
+              "footer": true
+            }
+          }
+        }
+      ],
+      "background": {
+        "image": "backgrounds/fathom/sidebar.png",
+        "fit": "cover"
+      }
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "resizable": false,
+      "children": [
+        {
+          "id": "tabs",
+          "type": "block",
+          "size": {
+            "px": 42
+          },
+          "window_drag": true,
+          "content": {
+            "mod": "fathom-tabs"
+          },
+          "background": "#224ac0"
+        },
+        {
+          "id": "work-body",
+          "type": "row",
+          "padding": 10,
+          "gap": 10,
+          "children": [
+            {
+              "id": "center",
+              "type": "row",
+              "children": [
+                {
+                  "id": "center-left",
+                  "type": "column",
+                  "size": {
+                    "px": 0
+                  },
+                  "hidden": true,
+                  "children": []
+                },
+                {
+                  "id": "main",
+                  "type": "block",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "gap": 10,
+                      "radius": 12,
+                      "background": "background",
+                      "lone": true,
+                      "border": {
+                        "width": 1,
+                        "color": "#f3f5f933"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "#f3f5f9b3"
+                      },
+                      "header": {
+                        "content": {
+                          "mod": "fathom-pane"
+                        },
+                        "height": 30,
+                        "position": "top",
+                        "reveal": "always"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "center-right",
+                  "type": "column",
+                  "size": {
+                    "px": 0
+                  },
+                  "hidden": true,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "id": "panel",
+              "type": "column",
+              "hidden": true,
+              "size": {
+                "px": 368
+              },
+              "min": 280,
+              "max": 900,
+              "children": [
+                {
+                  "id": "panel-body",
+                  "type": "stack",
+                  "active": "files",
+                  "children": [
+                    {
+                      "id": "files",
+                      "type": "block",
+                      "content": {
+                        "mod": "fathom-files"
+                      }
+                    },
+                    {
+                      "id": "changes",
+                      "type": "block",
+                      "content": {
+                        "mod": "fathom-changes"
+                      }
+                    },
+                    {
+                      "id": "skills",
+                      "type": "block",
+                      "content": {
+                        "mod": "fathom-skills"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "background": {
+            "image": "backgrounds/fathom/field.png",
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "field",
+          "type": "block",
+          "size": {
+            "px": 30
+          },
+          "content": {
+            "mod": "fathom-field"
+          },
+          "background": {
+            "image": "backgrounds/fathom/bar.png",
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "status",
+          "type": "block",
+          "size": {
+            "px": 28
+          },
+          "content": {
+            "mod": "workspace-status"
+          },
+          "background": {
+            "image": "backgrounds/fathom/bar.png",
+            "fit": "cover"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "global": {
+    "ctrl-shift-m": "mod.open:markdown-viewer",
+    "cmd-shift-o": "mod.open:markdown-viewer"
+  }
+}
