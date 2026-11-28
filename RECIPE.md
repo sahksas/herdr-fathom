@@ -1,8 +1,9 @@
 # fathom
 
-A Herdr layout in deep blue with an ASCII-art seabed pattern behind the panes, and mods for starred
-spaces, a centered lone pane, pane equalizing, file and change menus, a skills panel, Markdown and
-image links, and an agent and load strip.
+A deep blue Herdr layout with an ASCII-art seabed behind the panes.
+Adds starred spaces that never close, a centered single pane, double-click to even pane widths,
+right-click menus for files and git changes, a skills panel, Ctrl+click previews for Markdown and
+images, and a strip with agent counts and CPU, memory and disk load.
 
 ![fathom](preview.png)
 
