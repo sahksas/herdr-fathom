@@ -1,12 +1,13 @@
-// Herdr's tab bar, plus a Skills button beside Files and Changes that shows the skills panel
-// (the `skills` block of the layout's panel-body stack).
+// Herdr's tab bar, plus Skills and Web buttons beside Files and Changes that show the skills and
+// web panels (the `skills` and `web` blocks of the layout's panel-body stack). Web shows only when
+// webtab (github.com/Stormxftw/herdr-webtab) is installed.
 //
 // base.js is an unchanged copy of Herdr's shipped mods/tabs/main.js (herdr-app, Apache License
 // 2.0), since mods can only import from their own folder. Everything here extends it; only render() and its helpers are copies.
 import Tabs from "./base.js";
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, focused } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, focused, readTextFile, appHome } from "herdr";
 
 // Copied from base.js, which doesn't export them; render() below needs them.
 function find(node, id) {
@@ -49,6 +50,10 @@ function closeTab(space, tab) {
 export default class MyTabs extends Tabs {
   init(p, cx) {
     super.init(p, cx);
+    cx.spawn(async (cx) => {
+      this.web = Boolean(await readTextFile(`${appHome()}/mods/webtab/mod.json`).catch(() => null));
+      cx.notify();
+    });
     // keys.json binds the close keys here: "fathom-tabs.close" closes the shown tab as its × does, and
     // "fathom-tabs.close-pane" the focused pane, a starred space's last one after a fresh tab opens.
     cx.spawn(async () => {
@@ -68,7 +73,7 @@ export default class MyTabs extends Tabs {
     });
   }
 
-  // Copied from base.js render(); the lines with "skills" and "fathom-menu", and closeTab, are the additions.
+  // Copied from base.js render(); the lines with "skills", "web" and "fathom-menu", and closeTab, are the additions.
   render() {
     const t = theme();
     const space = spaces().find(p => p.active);
@@ -111,7 +116,7 @@ export default class MyTabs extends Tabs {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "skills"];
+    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "skills", ...(this.web ? ["web"] : [])];
     this.syncPanel(space, panel, body, enabled);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
@@ -133,6 +138,7 @@ export default class MyTabs extends Tabs {
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .child(panelButton("skills", "Skills", "mods/fathom-tabs/skills.svg"))
+      .when(Boolean(this.web), el => el.child(panelButton("web", "Web", "mods/fathom-tabs/web.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

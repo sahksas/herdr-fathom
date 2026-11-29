@@ -2,8 +2,8 @@
 
 A deep blue Herdr layout with an ASCII-art seabed behind the panes.
 Adds starred spaces that never close, a centered single pane, double-click to even pane widths,
-right-click menus for files and git changes, a skills panel, Ctrl+click previews for Markdown and
-images, and a strip with agent counts and CPU, memory and disk load.
+right-click menus for files and git changes, a skills panel, a web panel, Ctrl+click previews for
+Markdown and images, and a strip with agent counts and CPU, memory and disk load.
 
 ![fathom](preview.png)
 
@@ -15,13 +15,13 @@ images, and a strip with agent counts and CPU, memory and disk load.
     the name, status glyph unless idle, star on starred rows and on hover.
   - `fathom-agents`: agents grouped as Needs you, Done, Working, Idle.
   - `workspace-chrome` footer, 69px.
-- Tab bar (`fathom-tabs`), 42px, `#224ac0`: tab pills, `+`, Files, Changes and Skills buttons, window
-  buttons on Linux and Windows.
+- Tab bar (`fathom-tabs`), 42px, `#224ac0`: tab pills, `+`, Files, Changes, Skills and Web buttons,
+  window buttons on Linux and Windows. Web shows only with webtab installed.
 - Work body, padding and gap 10px, background `backgrounds/fathom/field.png`:
   - Row of spacer `center-left`, tab block `main`, spacer `center-right`.
   - Panes: radius 12px, border 1px `#f3f5f933`, focused `#f3f5f9b3`, 30px header (`fathom-pane`).
   - Panel column, 368px (280 to 900), hidden until opened: `fathom-files`, `fathom-changes`,
-    `fathom-skills`.
+    `fathom-skills`, `fathom-web`.
 - Strip (`fathom-field`), 30px: left, machine name and `cpu`, `mem`, `disk` %; right, `working N`,
   `blocked N`, `done N`, or `idle`. Geist Mono 11px.
 - Status bar (`workspace-status`), 28px.
@@ -47,6 +47,9 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   return to HEAD; new files go to the trash.
 - Skills: the focused terminal's repo skills (`.claude/skills`), then the user's (`~/.claude/skills`
   or `CLAUDE_CONFIG_DIR`). A click copies `/<name>`.
+- Web: a browser with an address bar, back, forward, reload and browser tabs. Select text in a
+  terminal and right-click, Open in web panel: opens the first http(s) URL in it, or searches the
+  text. The browser starts the first time the panel shows Web.
 - Ctrl+click a `.md`, `.markdown` or `.mdx` path: opens in `markdown-viewer` split to the right.
 - Ctrl+click an image path: shows it over the window, dimmed `#00000066`, path underneath. Click or
   Esc closes it.
@@ -63,6 +66,15 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   import the shipped mod's `main.js` copied as `./base.js` (herdr-app 0.1.18) and override `render()`.
 - `fathom-menu`: copy of the shipped `menu` with Star/Unstar and the starred-space rules.
 - `fathom-field`, `fathom-skills`, `fathom-md-link`, `fathom-image-view`: new.
+- `fathom-web`: imports webtab 0.2.0's `mods/webtab/main.js` copied as `./base.js`. Waits in `run()`
+  until the panel shows `web`; on `attached` and each render, reads shared `fathom-web.open` (`{at}`,
+  set by `fathom-menu` after `pane.focus` and `terminal.copy`) and sends `{t: "navigate", url}` with
+  the clipboard text. Divides frame `w` and `h` by `settings().zoom`. `promote()` keeps 10 frames under
+  the newest (base.js keeps 3, and the view flashes white while scrolling) and drops frames of an
+  earlier size once two of the new size are drawn.
+- Web needs [herdr-webtab](https://github.com/Stormxftw/herdr-webtab) installed: its engine
+  (`mods/webtab/node/webtabd.mjs`, Node, headless Chrome) streams the page. `fathom-tabs` and
+  `fathom-menu` show the Web items when `mods/webtab/mod.json` can be read.
 - `markdown-viewer`: [herdr-markdown](https://github.com/jgrecoarroyo/herdr-markdown), unchanged.
 - `keys.json`: `ctrl-shift-m` / `cmd-shift-o` to `mod.open:markdown-viewer`.
 - `claude-code/fathom.json`: a Claude Code theme in the same colors.
@@ -71,7 +83,7 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 
 ## Watch out
 
-- `base.js` is a copy of herdr-app 0.1.18; it does not follow Herdr updates.
+- `base.js` is a copy of herdr-app 0.1.18 (webtab 0.2.0 for `fathom-web`); it does not follow updates.
 - `fathom-pane` reads the sizes of `center-left`, `center-right`, `work-body`, `panel` and
   `sidebar`. Keep those ids. Hide the spacers when a tab has more than one pane.
 - After the spacers change, wait about 300ms before measuring a header again.
@@ -94,3 +106,4 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 - Rename, Download and Move to trash work in Files; Discard works in Changes.
 - Skills lists the focused terminal's skills; a click copies `/<name>`.
 - Ctrl+click opens a Markdown path beside the terminal and an image path large.
+- With webtab installed, Web shows a page; Open in web panel on a selected URL opens it there.

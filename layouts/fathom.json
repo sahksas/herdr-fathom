@@ -209,6 +209,16 @@
                       "content": {
                         "mod": "fathom-skills"
                       }
+                    },
+                    {
+                      "id": "web",
+                      "type": "block",
+                      "content": {
+                        "mod": "fathom-web",
+                        "props": {
+                          "id": "fathom-panel"
+                        }
+                      }
                     }
                   ]
                 }
