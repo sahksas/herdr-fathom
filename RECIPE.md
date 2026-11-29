@@ -42,8 +42,20 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 - Strip: reads the shown space's machine's load every 3s while the window is visible. The counts
   scramble for 520ms when they change. cpu, mem and disk turn `working` color from 75% and `blocked`
   from 90%.
+- Files: a filter box under the title matches file paths in the whole folder (Git's tracked and
+  untracked files, ignored ones left out; outside a repository, only the open folders), name matches
+  first, at most 200. Enter opens the first match, Esc or × clears it. Folders holding a change get
+  a `blocked`-colored dot. Collapse all closes every folder.
 - Files, right-click: Rename, Copy path, Show in file manager, Download (to Downloads, ` (1)` when
   taken), Move to trash. Drop files from the file manager to copy them in.
+- Changes: the header shows the branch, `↑N` commits ahead of its upstream and `↓N` behind. Files are
+  in two groups, Staged and Changes, each a tree of folders; a folder holding only one folder shares
+  its row (`src/lib`). Groups and folders open and close on click. `+` stages and `−` unstages a
+  file, a folder or a group. Commit commits the staged files, or every change when none are staged
+  (the button says `Commit N` or `Commit all`). Outside a repository, or with no changes, the panel
+  shows one line in the middle and no commit box. Drag the line between the list and the diff to set
+  the list's height (68px and up, kept in shared `fathom-changes.list-height`); a double-click on it
+  gives the list its own height again.
 - Changes, right-click: Discard changes on a file or a folder, after a confirm dialog. Tracked files
   return to HEAD; new files go to the trash.
 - Skills: the focused terminal's repo skills (`.claude/skills`), then the user's (`~/.claude/skills`
@@ -65,6 +77,10 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   `chrome: #224ac000` so the background images show.
 - `fathom-spaces`, `fathom-agents`, `fathom-tabs`, `fathom-pane`, `fathom-files`, `fathom-changes`:
   import the shipped mod's `main.js` copied as `./base.js` (herdr-app 0.1.18) and override `render()`.
+  `fathom-changes` reads each file's staged and unstaged columns from base.js's shared status scans
+  (`globalThis[Symbol.for("herdr.repoStatus.v2")]`) and the branch from `git rev-parse` and
+  `git rev-list --left-right --count HEAD...@{upstream}`. `fathom-files` filters `git ls-files -co
+  --exclude-standard`.
 - `fathom-menu`: copy of the shipped `menu` with Star/Unstar and the starred-space rules.
 - `fathom-field`, `fathom-skills`, `fathom-md-link`, `fathom-image-view`: new.
 - `fathom-gap`: fills `center-left` and `center-right`; a left press runs `pane.focus` on the
@@ -107,6 +123,8 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 - Three uneven panes become equal on one double-click on a gap.
 - The strip shows a Linux machine's name and cpu, mem and disk.
 - Rename, Download and Move to trash work in Files; Discard works in Changes.
+- In a repository with staged and unstaged files, Changes shows both trees; `+` on a folder stages
+  it, Commit with files staged commits only those. The Files filter finds a file in a closed folder.
 - Skills lists the focused terminal's skills; a click copies `/<name>`.
 - Ctrl+click opens a Markdown path beside the terminal and an image path large.
 - With webtab installed, Web shows a page; Open in web panel on a selected URL opens it there.

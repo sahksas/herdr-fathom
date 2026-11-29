@@ -6,7 +6,8 @@ A deep blue layout for the [Herdr](https://herdr.dev) desktop app, with its mods
 
 - Starred spaces: listed first, last tab never closes
 - A lone pane centered at 1000px; double-click between panes to even their widths
-- Files and Changes with right-click menus (rename, download, trash, discard)
+- Files with a filter box; Changes as Staged and unstaged folder trees with stage buttons and the
+  branch; right-click menus on both (rename, download, trash, discard)
 - Skills panel
 - Ctrl+click a Markdown path to read it, an image path to enlarge it
 - Agent counts and machine load in the bottom strip

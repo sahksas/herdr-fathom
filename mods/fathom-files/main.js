@@ -1,19 +1,31 @@
-// Herdr's Files panel, plus: drop files from the file manager to copy them in, and a right-click
-// menu (Rename, Copy path, Show in Explorer/Finder/folder, Download, Move to trash). Works for this
-// computer (Windows, macOS, Linux) and remote spaces.
+// Herdr's Files panel, plus: a filter box that finds files by name in the whole folder, a dot on
+// folders that hold changes, a button that closes every folder, drop files from the file manager
+// to copy them in, and a right-click menu (Rename, Copy path, Show in Explorer/Finder/folder,
+// Download, Move to trash). Works for this computer (Windows, macOS, Linux) and remote spaces.
 //
 // base.js is an unchanged copy of Herdr's shipped mods/files/main.js (herdr-app, Apache License
-// 2.0), since mods can only import from their own folder. Everything here extends it; only rows() is a copy, marked below.
+// 2.0), since mods can only import from their own folder. Everything here extends it; rows() and
+// render() are copies, marked below.
 import Files from "./base.js";
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, hc, home, focused, terminals, notify, props, openOverlay, closeOverlay, shared, setShared, theme, window } from "herdr";
+import { v_flex, h_flex, InputState, Input, Editor } from "gpui-base";
+import { exec, hc, home, focused, panes, spaces, terminals, notify, props, openOverlay, closeOverlay, shared, setShared, settings, theme, window } from "herdr";
 import { randomUUID } from "crypto";
 
 // Windows' own tar (bsdtar): Git's GNU tar, often earlier on PATH, reads "C:" as a remote host.
 const isWindows = () => window()?.platform === "windows";
 const TAR = () => isWindows() ? "C:\\Windows\\System32\\tar.exe" : "tar";
 const TOTAL = 5000; // as in base.js
+// Copied from base.js, which doesn't export them: the folder the panel shows, as a key.
+function location() {
+  const space = spaces().find(s => s.active), f = focused();
+  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
+  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
+  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
+}
+const key = () => JSON.stringify(location());
+// The filter reads at most SEARCHED paths and shows the first MATCHES.
+const SEARCHED = 40000, MATCHES = 200;
 // A scratch path on this computer, and its removal.
 const scratch = name => isWindows() ? `${home()}\\AppData\\Local\\Temp\\${name}` : `/tmp/${name}`;
 const removeHere = path => (isWindows()
@@ -249,7 +261,77 @@ export default class MyFiles extends Files {
     if (pr?.menu) { this.popup = new FileMenu(pr.menu); return; }
     if (pr?.rename) { this.popup = new RenameDialog(pr.rename, cx); return; }
     this.changedAt = shared("fathom-files.changed")?.at;
+    this.query = "";
+    this.filter = InputState.new({ placeholder: "Filter files" });
+    this.filter.on("change", (_e, cx) => { this.query = this.filter.value(); cx.notify(); });
+    this.filter.on("submit", (_e, cx) => { const first = this.matches()[0]; if (first) this.show(first, cx); });
     super.init(p, cx);
+  }
+
+  // Every file under the folder, for the filter: Git's list (tracked and untracked, ignored files
+  // left out) in a repository, else the files of the folders open in the tree. Read again after
+  // each refresh of the tree while a filter is typed.
+  search(cx) {
+    const context = this.context, root = this.root, on = this.on;
+    this.searched = this.marks;
+    if (!root) return;
+    cx.spawn(async cx => {
+      const r = await exec("git", ["--no-optional-locks", "ls-files", "-co", "--exclude-standard", "-z"], { cwd: root, on }).catch(() => null);
+      if (!this.current(context)) return;
+      this.inGit = r?.code === 0;
+      this.paths = this.inGit ? r.stdout.split("\0").filter(Boolean).slice(0, SEARCHED) : this.loaded();
+      cx.notify();
+    });
+  }
+
+  loaded() {
+    const out = [];
+    const walk = prefix => {
+      for (const e of this.entries.get(prefix) ?? []) {
+        const path = prefix ? `${prefix}/${e.name}` : e.name;
+        if (e.dir) walk(path); else out.push(path);
+      }
+    };
+    walk("");
+    return out;
+  }
+
+  // Paths containing the filter, ignoring case; those whose name contains it come first.
+  matches() {
+    const q = this.query.trim().toLowerCase();
+    if (!q || !this.paths) return [];
+    const hits = this.paths.filter(p => p.toLowerCase().includes(q));
+    const named = hits.filter(p => p.slice(p.lastIndexOf("/") + 1).toLowerCase().includes(q));
+    return [...named, ...hits.filter(p => !named.includes(p))].slice(0, MATCHES);
+  }
+
+  // Git keys its marks by "C:/..." paths, while a Windows folder here reads "C:\...".
+  base() { return this.root?.replaceAll("\\", "/"); }
+  mark(path) { return this.marks[`${this.base()}/${path}`]; }
+
+  // Folders holding a changed file, from the Git marks.
+  changedFolders() {
+    if (this.foldersFor !== this.marks) {
+      this.foldersFor = this.marks;
+      this.changed = new Set();
+      const prefix = `${this.base()}/`;
+      for (const mark of Object.keys(this.marks)) {
+        if (!mark.startsWith(prefix)) continue;
+        const parts = mark.slice(prefix.length).split("/");
+        for (let i = 1; i < parts.length; i++) this.changed.add(parts.slice(0, i).join("/"));
+      }
+    }
+    return this.changed;
+  }
+
+  collapse(cx) {
+    this.folders.clear();
+    for (const path of [...this.entries.keys()]) if (path) this.entries.delete(path);
+    cx.notify();
+  }
+
+  menu(path, dir) {
+    return (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "fathom-files", kind: "popup", width: 210, props: { menu: { root: this.root, on: this.on, path, dir } } }); };
   }
 
   drop(paths, folder, cx) {
@@ -265,25 +347,44 @@ export default class MyFiles extends Files {
     });
   }
 
-  // Copied from base.js rows(); the right-click and folder drop lines are the additions.
+  markColor(mark, t) { return mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked; }
+
+  // Copied from base.js rows(); the right-click, folder drop and changed-folder dot lines are the additions.
   rows(prefix, depth, out, t) {
     if (out.length >= TOTAL || depth > 40) return out;
+    const changed = this.changedFolders();
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`];
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.mark(path);
       out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "fathom-files", kind: "popup", width: 210, props: { menu: { root: this.root, on: this.on, path, dir: entry.dir } } }); })
+        .on_mouse_down("right", this.menu(path, entry.dir))
         .when(entry.dir, el => el.on_drop((e, cx) => { cx.stop_propagation(); this.drop(e.paths, path, cx); }))
         .child(entry.dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
+        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(this.markColor(mark, t)).child(mark)))
+        .when(entry.dir && !mark && changed.has(path), el => el.child(div().size(6).mr(3).flex_none().rounded_full().bg(t.blocked))));
       if (entry.dir && open) this.rows(path, depth + 1, out, t);
     }
     return out;
   }
 
+  // The filter's matches, one row each: name, then its folder.
+  hits(t) {
+    return this.matches().map(path => {
+      const i = path.lastIndexOf("/"), mark = this.mark(path);
+      return h_flex().id(`hit-${path}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => this.show(path, cx))
+        .on_mouse_down("right", this.menu(path, false))
+        .child(svg("mods/files/file.svg").size(14).flex_none().text_color(t.muted))
+        .child(h_flex().flex_1().min_w(0).child(div().max_w(240).min_w(0).flex_none().truncate().child(path.slice(i + 1)))
+          .child(div().pl(6).min_w(0).text_size(11).text_color(t.dim).truncate().child(i < 0 ? "" : path.slice(0, i))))
+        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(this.markColor(mark, t)).child(mark)));
+    });
+  }
+
+  // Copied from base.js render(); the popup, reload, filter, collapse button and drop are the additions.
   render(cx) {
     if (this.popup) return this.popup.render(cx);
     const change = shared("fathom-files.changed");
@@ -293,6 +394,35 @@ export default class MyFiles extends Files {
       if (change.root === this.root && this.folders.has(change.path)) this.toggle(change.path, cx);
       this.refresh(cx);
     }
-    return super.render(cx).on_drop((e, cx) => this.drop(e.paths, "", cx));
+    if (key() !== this.context?.key) this.refresh(cx);
+    else this.refreshIfDue(cx);
+    const t = theme(), font = this.code ? settings() : null, filtering = Boolean(this.query.trim());
+    if (filtering && this.searched !== this.marks) this.search(cx);
+    const hits = filtering ? this.hits(t) : [];
+    return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+      .on_drop((e, cx) => this.drop(e.paths, "", cx))
+      .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
+        .child(div().font_semibold().child("Files"))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(!this.file && this.folders.size > 0 && !filtering, el => el.child(div().id("files-collapse").px(6).h(22).flex().flex_none().items_center().rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
+          .hover(s => s.bg(t.raised).text_color(t.foreground)).on_click((_e, cx) => this.collapse(cx)).child("Collapse all"))))
+      .when(!this.file, el => el.child(h_flex().id("files-filter").h(36).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
+          .on_key_down((e, cx) => { if (e.key === "escape" && filtering) { this.filter.set_value(""); this.query = ""; cx.stop_propagation(); cx.notify(); } })
+          .child(svg("mods/workspace-chrome/search.svg").size(13).flex_none().text_color(t.dim))
+          .child(div().flex_1().min_w(0).h_full().flex().items_center().cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.filter).h_full().w_full().text_size(12).text_color(t.foreground)))
+          .when(filtering, el => el.child(div().id("files-clear").p(4).rounded(5).flex_none().text_color(t.dim).cursor_pointer().hover(s => s.bg(t.raised).text_color(t.foreground))
+            .on_click((_e, cx) => { this.filter.set_value(""); this.query = ""; cx.notify(); }).child(svg("mods/workspace-chrome/x.svg").size(13)))))
+        .child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6)
+          .when(filtering, el => el.children(hits)
+            .when(!hits.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.paths ? "No matching files" : "Searching…")))
+            .when(Boolean(this.paths) && !this.inGit, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("Not a Git repository: only open folders are searched")))
+            .when(hits.length >= MATCHES, el => el.child(div().p(8).text_size(11).text_color(t.dim).child(`Showing the first ${MATCHES} matches`))))
+          .when(!filtering, el => el.children(this.rows("", 0, [], t))
+            .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
+            .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total"))))))
+      .when(Boolean(this.file), el => el.child(this.code
+        ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
+        : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
   }
 }
