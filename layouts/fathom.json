@@ -132,7 +132,14 @@
                     "px": 0
                   },
                   "hidden": true,
-                  "children": []
+                  "children": [
+                    {
+                      "type": "block",
+                      "content": {
+                        "mod": "fathom-gap"
+                      }
+                    }
+                  ]
                 },
                 {
                   "id": "main",
@@ -170,7 +177,14 @@
                     "px": 0
                   },
                   "hidden": true,
-                  "children": []
+                  "children": [
+                    {
+                      "type": "block",
+                      "content": {
+                        "mod": "fathom-gap"
+                      }
+                    }
+                  ]
                 }
               ]
             },

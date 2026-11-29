@@ -35,7 +35,8 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 - Spaces: a star (row icon or menu) sorts the space first in its machine's list. A starred space has
   no Close in its menu. Closing its last tab or pane opens a shell tab in the pane's folder first.
   Stars are stored in shared state `fathom-spaces.stars`.
-- Lone pane: at most 1000px wide, centered. The zoom button toggles full width.
+- Lone pane: at most 1000px wide, centered. The zoom button toggles full width. A click on the
+  space beside it keeps the pane focused.
 - Double-click within 6px of the gap between two side-by-side headers: that row's panes get equal
   widths.
 - Strip: reads the shown space's machine's load every 3s while the window is visible. The counts
@@ -66,6 +67,8 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   import the shipped mod's `main.js` copied as `./base.js` (herdr-app 0.1.18) and override `render()`.
 - `fathom-menu`: copy of the shipped `menu` with Star/Unstar and the starred-space rules.
 - `fathom-field`, `fathom-skills`, `fathom-md-link`, `fathom-image-view`: new.
+- `fathom-gap`: fills `center-left` and `center-right`; a left press runs `pane.focus` on the
+  focused pane. Without it, a press there leaves no element with the keyboard.
 - `fathom-web`: imports webtab 0.2.0's `mods/webtab/main.js` copied as `./base.js`. Waits in `run()`
   until the panel shows `web`; on `attached` and each render, reads shared `fathom-web.open` (`{at}`,
   set by `fathom-menu` after `pane.focus` and `terminal.copy`) and sends `{t: "navigate", url}` with
