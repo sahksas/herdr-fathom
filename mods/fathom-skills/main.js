@@ -7,8 +7,8 @@ import { v_flex, h_flex } from "gpui-base";
 import { exec, focused, hc, home, theme } from "herdr";
 import * as fs from "fs/promises";
 
-// On another machine: for each SKILL.md, a \x1e line with "repo" or "user", its path and when its
-// folder was made (seconds; the last change where the file system keeps no birth time), tab-separated,
+// On another machine: for each SKILL.md, a \x1e line with "repo" or "user", its path, when its
+// folder was made (seconds; the last change where the file system keeps no birth time) and its plugin, tab-separated,
 // then its front matter's lines. The repository's are at its root, found from the terminal's folder.
 // $1: the terminal's folder, $2: the config folder.
 const FRONT_MATTERS = `
@@ -16,12 +16,14 @@ cfg="\${2:-$HOME/.claude}"
 root=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || root="$1"
 # The home folder's .claude holds the person's own skills, not a repository's.
 [ "$root" = "$HOME" ] && root=/nonexistent
-for f in "$root"/.claude/skills/*/SKILL.md "$cfg"/skills/*/SKILL.md; do
+# A plugin linked into the skills folder keeps its skills one level down, named <plugin>:<skill>.
+for f in "$root"/.claude/skills/*/SKILL.md "$cfg"/skills/*/SKILL.md "$cfg"/skills/*/skills/*/SKILL.md; do
   [ -f "$f" ] || continue
-  case $f in "$root"/*) kind=repo;; *) kind=user;; esac
+  case $f in "$cfg"/*) kind=user;; *) kind=repo;; esac
+  case $f in "$cfg"/skills/*/skills/*) plugin=\${f#"$cfg"/skills/}; plugin=\${plugin%%/*};; *) plugin=;; esac
   added=$(stat -L -c %W "\${f%/*}" 2>/dev/null)
   [ "\${added:-0}" -gt 0 ] 2>/dev/null || added=$(stat -L -c %Y "\${f%/*}" 2>/dev/null)
-  printf '\\036%s\\t%s\\t%s\\n' "$kind" "$f" "\${added:-0}"
+  printf '\\036%s\\t%s\\t%s\\t%s\\n' "$kind" "$f" "\${added:-0}" "$plugin"
   sed -n '1{/^---$/!q;d};/^---$/q;p' "$f"
 done`;
 
@@ -53,8 +55,10 @@ async function remoteSkills(terminal, on, cwd) {
   if (r.code !== 0) throw new Error(r.stderr.trim() || "Cannot list the skills");
   return r.stdout.split("\x1e").filter(Boolean).map((part) => {
     const [head, ...lines] = part.split("\n");
-    const [kind, file, added] = head.split("\t");
-    return { ...parse(lines), file, kind, added: Number(added) * 1000 || 0 };
+    const [kind, file, added, plugin] = head.split("\t");
+    const skill = parse(lines);
+    if (plugin && skill.name) skill.name = `${plugin}:${skill.name}`;
+    return { ...skill, file, kind, added: Number(added) * 1000 || 0 };
   });
 }
 

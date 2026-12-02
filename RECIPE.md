@@ -59,7 +59,8 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 - Changes, right-click: Discard changes on a file or a folder, after a confirm dialog. Tracked files
   return to HEAD; new files go to the trash.
 - Skills: the focused terminal's repo skills (`.claude/skills`), then the user's (`~/.claude/skills`
-  or `CLAUDE_CONFIG_DIR`). A click copies `/<name>`.
+  or `CLAUDE_CONFIG_DIR`), with those of a plugin folder linked into it (`skills/<plugin>/skills`)
+  as `<plugin>:<name>`. A click copies `/<name>`.
 - Web: a browser with an address bar, back, forward, reload and browser tabs. Select text in a
   terminal and right-click, Open in web panel: opens the first http(s) URL in it, or searches the
   text. The browser starts the first time the panel shows Web.
