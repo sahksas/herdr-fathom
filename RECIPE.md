@@ -66,7 +66,8 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   text. The browser starts the first time the panel shows Web.
 - Ctrl+click a `.md`, `.markdown` or `.mdx` path: opens in `markdown-viewer` split to the right.
 - Ctrl+click an image path: shows it over the window, dimmed `#00000066`, path underneath. Click or
-  Esc closes it.
+  Esc closes it. A right-click copies the image as a picture (PowerShell, `osascript`, `wl-copy` or
+  `xclip`).
 - `ctrl-shift-m` opens the Markdown picker. Commands `fathom-tabs.close` and `fathom-tabs.close-pane`
   close a tab or pane with the starred-space rule; no key is bound to them.
 
