@@ -3,6 +3,8 @@
 // 2.0), since mods can only import from their own folder.
 // render() is a copy
 // with the look changed; the helpers above it are copied because base.js doesn't export them.
+// Agents can be hidden: they leave the list for a folded Hidden group under it, above Settings,
+// kept in shared "fathom-agents.hidden" until shown again or their terminal is gone.
 import Agents from "./base.js";
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
@@ -92,8 +94,15 @@ function icon(p, size, color) {
 const panel = (t) => (t.canvas ?? t.background).slice(0, 7) + "66";
 // A section's label, in the list's own type.
 const sectionLabel = (t, text) => div().text_size(12).font_semibold().text_color(t.muted).child(text);
+const HIDDEN = "fathom-agents.hidden";
+const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : "");
 
 export default class MyAgents extends Agents {
+  init(p, cx) {
+    super.init(p, cx);
+    this.folded?.add("hidden");
+  }
+
   render(cx) {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
@@ -110,6 +119,14 @@ export default class MyAgents extends Agents {
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
     list = list.filter((a) => a.pinned || !nested.has(a.address));
+    // A hidden terminal that is gone is forgotten, unless its whole machine is out of reach.
+    const known = new Set(all.map((x) => x.address)), reached = new Set(all.map((x) => machineOf(x.address)));
+    const hiddenList = shared(HIDDEN) ?? [];
+    const keptHidden = hiddenList.filter((h) => known.has(h) || !reached.has(machineOf(h)));
+    if (keptHidden.length !== hiddenList.length) setShared(HIDDEN, keptHidden);
+    const hidden = new Set(keptHidden);
+    const hiddenAgents = list.filter((a) => hidden.has(a.address));
+    list = list.filter((a) => !hidden.has(a.address));
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
@@ -216,6 +233,23 @@ export default class MyAgents extends Agents {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
+      const isHidden = hidden.has(a.address);
+      const hide = div()
+        .id(`hide-${a.address}`)
+        .flex_none()
+        .p(2)
+        .rounded(4)
+        .text_color(t.dim)
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(isHidden ? "Show in the list" : "Hide from the list")
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          setShared(HIDDEN, isHidden ? keptHidden.filter((h) => h !== a.address) : [...keptHidden, a.address]);
+          this.hovered = null;
+          cx.notify();
+        })
+        .child(svg(`mods/fathom-agents/${isHidden ? "eye" : "eye-off"}.svg`).size(13));
       // Under a space header the space goes without saying; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned;
@@ -248,7 +282,7 @@ export default class MyAgents extends Agents {
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
-        .when(this.hovered === a.address, el => el.child(pin))
+        .when(this.hovered === a.address, el => el.child(hide).when(!isHidden, el => el.child(pin)))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned));
     };
@@ -324,10 +358,14 @@ export default class MyAgents extends Agents {
             ),
         ),
       )
-      .when(list.length === 0 && !collapsed, (el) =>
+      .when(list.length === 0 && !hiddenAgents.length && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
       .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
+      // Hidden stays at the bottom, above Settings, wherever the list is scrolled.
+      .when(!collapsed && hiddenAgents.length > 0, (el) => el.child(v_flex().flex_none().px(8).pb(8).border_t(1).border_color(t.border)
+        .child(header({ id: "hidden", label: "Hidden", status: null, members: hiddenAgents }))
+        .when(!this.folded.has("hidden"), (el) => el.child(v_flex().id("ag-hidden").max_h(240).overflow_y_scrollbar().children(hiddenAgents.flatMap(withKids))))))
       .when(collapsed, (el) =>
         el.child(
           h_flex()

@@ -13,7 +13,8 @@ Markdown and images, and a strip with agent counts and CPU, memory and disk load
   - `workspace-chrome` brand row, 46px.
   - `fathom-spaces`: one row per space: colored initial, name, repo or branch when it differs from
     the name, status glyph unless idle, star on starred rows and on hover.
-  - `fathom-agents`: agents grouped as Needs you, Done, Working, Idle.
+  - `fathom-agents`: agents grouped as Needs you, Done, Working, Idle; under the list, above
+    the footer, a folded Hidden group.
   - `workspace-chrome` footer, 69px.
 - Tab bar (`fathom-tabs`), 42px, `#224ac0` painted by the mod around the shown tab: tabs 35px high,
   top corners 9px; the shown tab is left unpainted, so the seabed runs from it into the work body,
@@ -41,6 +42,9 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 - Spaces: a star (row icon or menu) sorts the space first in its machine's list. A starred space has
   no Close in its menu. Closing its last tab or pane opens a shell tab in the pane's folder first.
   Stars are stored in shared state `fathom-spaces.stars`.
+- Agents: the eye on a hovered row hides the agent; it leaves the list for the
+  Hidden group, whose rows show it again. Kept in shared state `fathom-agents.hidden` until its
+  terminal closes.
 - Lone pane: at most 1000px wide, centered. The zoom button toggles full width. A click on the
   space beside it keeps the pane focused.
 - Double-click within 6px of the gap between two side-by-side headers: that row's panes get equal
