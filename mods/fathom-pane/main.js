@@ -4,7 +4,8 @@
 // - a tab's lone pane, unless zoomed, is kept at most MAX_WIDTH wide in the middle of the window,
 //   in layouts that have the spacers `center-left` and `center-right` beside the tab's block;
 // - closing the last pane of a starred space (fathom-spaces) opens a fresh shell tab first, so the
-//   space stays.
+//   space stays;
+// - the folder is followed by its git branch, as in Herdr's own layout.
 //
 // base.js is an unchanged copy of Herdr's shipped mods/pane/main.js (herdr-app, Apache License
 // 2.0), since mods can only import from their own folder. Everything here extends it.
@@ -46,6 +47,13 @@ function hideSpacers(tree) {
 }
 
 export default class MyPane extends Pane {
+  // The shipped header shows `cwd` as the folder: it gets the branch after it, and `folder` keeps
+  // the folder alone.
+  me() {
+    const p = super.me();
+    return p && { ...p, folder: p.cwd, cwd: p.cwd && p.branch ? `${p.cwd} · ${p.branch}` : p.cwd };
+  }
+
   render(cx) {
     // A zoom, or a pane opened or closed, redraws the header without resizing it, so the spacers
     // are let go or the pane centered here too, from the width the header last reported.
@@ -87,7 +95,7 @@ export default class MyPane extends Pane {
         .on_click((_e, cx) => {
           cx.stop_propagation();
           // Where this pane's terminal is now: the space's own folder is only where it was first made.
-          const here = me.cwd ?? space.folder;
+          const here = me.folder ?? space.folder;
           run("tab.new", { space: space.id, ...(here ? { folder: here } : {}) });
           run(command, args);
         })

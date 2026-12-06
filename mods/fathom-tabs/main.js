@@ -1,12 +1,14 @@
 // Herdr's tab bar, plus Skills and Web buttons beside Files and Changes that show the skills and
 // web panels (the `skills` and `web` blocks of the layout's panel-body stack). Web shows only when
-// webtab (github.com/Stormxftw/herdr-webtab) is installed.
+// webtab (github.com/Stormxftw/herdr-webtab) is installed. As in Herdr's own layout, the shown tab
+// joins the surface below it: the bar is painted around it, so the seabed under the panes shows
+// through the tab.
 //
 // base.js is an unchanged copy of Herdr's shipped mods/tabs/main.js (herdr-app, Apache License
 // 2.0), since mods can only import from their own folder. Everything here extends it; only render() and its helpers are copies.
 import Tabs from "./base.js";
 import { div, svg, image } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, focused, readTextFile, appHome } from "herdr";
 
 // Copied from base.js, which doesn't export them; render() below needs them.
@@ -18,6 +20,12 @@ function find(node, id) {
   }
   return null;
 }
+
+// The bar's color. The layout leaves the tabs block unpainted, so that the shown tab can stay clear.
+const CHROME = "#224ac0";
+// The shown tab's height; the bar paints the rest of its height above it. The scroll row starts
+// with a spacer, so tab i is its item i + 1.
+const TAB_HEIGHT = 35;
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
@@ -83,7 +91,7 @@ export default class MyTabs extends Tabs {
     if (selected !== this.selected || active !== this.selectedIndex) {
       this.selected = selected;
       this.selectedIndex = active;
-      if (active >= 0) this.scroll.scroll_to_item(active);
+      if (active >= 0) this.scroll.scroll_to_item(active + 1);
     }
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -92,11 +100,11 @@ export default class MyTabs extends Tabs {
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
       const program = lead?.program;
       const name = label(c, lead);
-      return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
+      const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(12).gap(7).rounded_t(9).items_center().flex_none().text_size(12.8)
         // A rename or status dot on this or an earlier tab can push the active one out.
-        .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
-        .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover))
+        .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active + 1); cx.notify(); }))
+        .text_color(c.active ? t.foreground : t.muted)
+        .when(!c.active, el => el.hover(s => s.bg(t.hover)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
@@ -109,6 +117,13 @@ export default class MyTabs extends Tabs {
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); closeTab(space, c); }).child(svg("mods/pane/close.svg").size(12))));
+      // Around the shown tab the bar curves: inward at its top corners, outward at its foot.
+      if (!c.active) return h_flex().id(`tab-slot-${c.id}`).h_full().px(2).items_end().flex_none().bg(CHROME)
+        .when(i === active - 1, el => el.rounded_br(9)).when(i === active + 1, el => el.rounded_bl(9)).child(tab);
+      const corner = side => svg(`mods/fathom-tabs/corner-${side}.svg`).size(9).absolute().top(0).text_color(CHROME);
+      return v_flex().id(`tab-slot-${c.id}`).h_full().flex_none()
+        .child(div().flex_1().bg(CHROME))
+        .child(div().relative().child(tab).child(corner("left").left(0)).child(corner("right").right(0)));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
@@ -128,12 +143,15 @@ export default class MyTabs extends Tabs {
           else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
         }).child(svg(icon).size(14)).child(label);
     };
-    return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+    return h_flex().size_full().min_w(0)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))
-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
-        .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
-        .children(shown.map(item)))
+      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().overflow_x_scrollbar().track_scroll(this.scroll)
+        .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active + 1); cx.notify(); } })
+        .child(div().w(lightsPadding).h_full().flex_none().bg(CHROME).when(active === 0, el => el.rounded_br(9)))
+        .children(shown.map(item))
+        .child(div().flex_1().min_w(0).h_full().bg(CHROME).when(active >= 0 && active === shown.length - 1, el => el.rounded_bl(9))))
+      .child(h_flex().h_full().flex_none().pl(3).pr(10).gap(3).items_center().bg(CHROME)
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
@@ -141,6 +159,6 @@ export default class MyTabs extends Tabs {
       .when(Boolean(this.web), el => el.child(panelButton("web", "Web", "mods/fathom-tabs/web.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
-        .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
+        .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close")))));
   }
 }

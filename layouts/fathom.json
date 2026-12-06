@@ -12,6 +12,35 @@
     16
   ],
   "preview": "layouts/fathom.svg",
+  "title": "Fathom",
+  "options": {
+    "strip": {
+      "kind": "switch",
+      "label": "Load strip",
+      "description": "Machine load and agent counts under the panes.",
+      "default": true,
+      "set": {
+        "off": {
+          "field": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "status_bar": {
+      "kind": "switch",
+      "label": "Status bar",
+      "description": "The command hint at the bottom of the window.",
+      "default": true,
+      "set": {
+        "off": {
+          "status": {
+            "hidden": true
+          }
+        }
+      }
+    }
+  },
   "theme": "fathom",
   "window_blur": false,
   "colors": {
@@ -112,8 +141,7 @@
           "window_drag": true,
           "content": {
             "mod": "fathom-tabs"
-          },
-          "background": "#224ac0"
+          }
         },
         {
           "id": "work-body",
@@ -238,11 +266,7 @@
                 }
               ]
             }
-          ],
-          "background": {
-            "image": "backgrounds/fathom/field.png",
-            "fit": "cover"
-          }
+          ]
         },
         {
           "id": "field",
@@ -272,7 +296,11 @@
             "fit": "cover"
           }
         }
-      ]
+      ],
+      "background": {
+        "image": "backgrounds/fathom/field.png",
+        "fit": "cover"
+      }
     }
   ]
 }

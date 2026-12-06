@@ -226,11 +226,12 @@ class Viewer {
       syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6, boolean: t.ansi1, operator: t.muted, punctuation: t.muted } });
   }
 
-  copy(code, cx) {
-    cx.write_to_clipboard(code.text);
-    this.copied = code;
+  // what: a code block, or "file" for the whole file.
+  copy(what, text, cx) {
+    cx.write_to_clipboard(text);
+    this.copied = what;
     cx.notify();
-    cx.timer.after(1500, (cx) => { if (this.copied === code) { this.copied = null; cx.notify(); } });
+    cx.timer.after(1500, (cx) => { if (this.copied === what) { this.copied = null; cx.notify(); } });
   }
 
   // A soft block with its language and a copy button in the corner.
@@ -243,7 +244,7 @@ class Viewer {
         .child(h_flex().id(`${key}-copy`).h(22).px(6).gap(4).items_center().rounded(6).bg(t.background).cursor_pointer().text_size(11)
           .text_color(copied ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => this.copy(code, cx))
+          .on_click((_e, cx) => this.copy(code, code.text, cx))
           .child(drawIcon(copied ? "check" : "copy").size(13).flex_none())
           .when(copied, (e) => e.child("Copied"))));
   }
@@ -376,6 +377,7 @@ class Viewer {
         .child(drawIcon("file").size(14).flex_none().text_color(t.accent))
         .child(div().flex_none().text_size(13).font_semibold().child(base(this.file)))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child((this.on ? `${this.on}:` : "") + pretty(dir(this.file))))
+        .when(this.text !== null, (e) => e.child(button("md-copy", this.copied === "file" ? "check" : "copy", this.copied === "file" ? "Copied" : "Copy", false, (_e, cx) => this.copy("file", this.text, cx))))
         .child(button("md-mode", this.source ? "eye" : "code", this.source ? "Preview" : "Source", false, (_e, cx) => {
           this.source = !this.source;
           // Editor state can't be created while drawing, so it's made here (or in set(), on load).

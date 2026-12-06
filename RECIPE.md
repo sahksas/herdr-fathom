@@ -15,16 +15,22 @@ Markdown and images, and a strip with agent counts and CPU, memory and disk load
     the name, status glyph unless idle, star on starred rows and on hover.
   - `fathom-agents`: agents grouped as Needs you, Done, Working, Idle.
   - `workspace-chrome` footer, 69px.
-- Tab bar (`fathom-tabs`), 42px, `#224ac0`: tab pills, `+`, Files, Changes, Skills and Web buttons,
-  window buttons on Linux and Windows. Web shows only with webtab installed.
-- Work body, padding and gap 10px, background `backgrounds/fathom/field.png`:
+- Tab bar (`fathom-tabs`), 42px, `#224ac0` painted by the mod around the shown tab: tabs 35px high,
+  top corners 9px; the shown tab is left unpainted, so the seabed runs from it into the work body,
+  and the bar curves out 9px at its foot. Then `+`, Files, Changes, Skills and Web buttons, window
+  buttons on Linux and Windows. Web shows only with webtab installed.
+- Work column background `backgrounds/fathom/field.png`, under the tab bar and the work body.
+- Work body, padding and gap 10px:
   - Row of spacer `center-left`, tab block `main`, spacer `center-right`.
-  - Panes: radius 12px, border 1px `#f3f5f933`, focused `#f3f5f9b3`, 30px header (`fathom-pane`).
+  - Panes: radius 12px, border 1px `#f3f5f933`, focused `#f3f5f9b3`, 30px header (`fathom-pane`)
+    with the folder and its git branch.
   - Panel column, 368px (280 to 900), hidden until opened: `fathom-files`, `fathom-changes`,
     `fathom-skills`, `fathom-web`.
 - Strip (`fathom-field`), 30px: left, machine name and `cpu`, `mem`, `disk` %; right, `working N`,
   `blocked N`, `done N`, or `idle`. Geist Mono 11px.
 - Status bar (`workspace-status`), 28px.
+- Settings > Look, card Fathom: Load strip and Status bar switches, both on; off hides the strip or
+  the status bar.
 - Terminals: padding 14px by 12px, opacity 0.
 
 Colors are in `themes/fathom.json`: background `#15308f`, chrome `#224ac0`, foreground `#f3f5f9`,
@@ -73,17 +79,17 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 
 ## Built from
 
-- `layouts/fathom.json`: `titlebar: "none"`, `terminal_menu: "fathom-menu"`,
+- `layouts/fathom.json`: `title: "Fathom"`, `titlebar: "none"`, `terminal_menu: "fathom-menu"`,
   `link_handlers: ["fathom-md-link", "fathom-image-view"]`, `terminal_padding: [14, 12]`,
   `terminal_opacity: 0`, color overrides `background: #15308f00`, `canvas: #15308fff`,
   `chrome: #224ac000` so the background images show.
 - `fathom-spaces`, `fathom-agents`, `fathom-tabs`, `fathom-pane`, `fathom-files`, `fathom-changes`:
-  import the shipped mod's `main.js` copied as `./base.js` (herdr-app 0.1.18) and override `render()`.
+  import the shipped mod's `main.js` copied as `./base.js` (herdr-app 0.1.20) and override `render()`.
   `fathom-changes` reads each file's staged and unstaged columns from base.js's shared status scans
   (`globalThis[Symbol.for("herdr.repoStatus.v2")]`) and the branch from `git rev-parse` and
   `git rev-list --left-right --count HEAD...@{upstream}`. `fathom-files` filters `git ls-files -co
   --exclude-standard`.
-- `fathom-menu`: copy of the shipped `menu` with Star/Unstar and the starred-space rules.
+- `fathom-menu`: copy of the shipped `menu` (0.1.20) with Star/Unstar and the starred-space rules.
 - `fathom-field`, `fathom-skills`, `fathom-md-link`, `fathom-image-view`: new.
 - `fathom-gap`: fills `center-left` and `center-right`; a left press runs `pane.focus` on the
   focused pane. Without it, a press there leaves no element with the keyboard.
@@ -96,7 +102,8 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 - Web needs [herdr-webtab](https://github.com/Stormxftw/herdr-webtab) installed: its engine
   (`mods/webtab/node/webtabd.mjs`, Node, headless Chrome) streams the page. `fathom-tabs` and
   `fathom-menu` show the Web items when `mods/webtab/mod.json` can be read.
-- `markdown-viewer`: [herdr-markdown](https://github.com/jgrecoarroyo/herdr-markdown), unchanged.
+- `markdown-viewer`: [herdr-markdown](https://github.com/jgrecoarroyo/herdr-markdown) with a Copy button in
+  its header that copies the whole file.
 - `keys.json`: `ctrl-shift-m` / `cmd-shift-o` to `mod.open:markdown-viewer`.
 - `claude-code/fathom.json`: a Claude Code theme in the same colors.
 - Programs: `sh` with `/proc` and `df` for the strip; `git`; `cp`, `mv`, `tar`, `gio trash` or
@@ -104,7 +111,7 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 
 ## Watch out
 
-- `base.js` is a copy of herdr-app 0.1.18 (webtab 0.2.0 for `fathom-web`); it does not follow updates.
+- `base.js` is a copy of herdr-app 0.1.20 (webtab 0.2.0 for `fathom-web`); it does not follow updates.
 - `fathom-pane` reads the sizes of `center-left`, `center-right`, `work-body`, `panel` and
   `sidebar`. Keep those ids. Hide the spacers when a tab has more than one pane.
 - After the spacers change, wait about 300ms before measuring a header again.
