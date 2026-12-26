@@ -3,10 +3,12 @@
 // Right: how many agents are working, blocked and done; when the counts change, the text scrambles
 // for a moment before it settles. Left: CPU, memory and disk use of the machine the shown space is
 // on, read every POLL_MS while the window is visible. It reads /proc, so it shows for Linux machines
-// only; elsewhere the left side stays empty.
+// only; elsewhere the left side stays empty. After them, for each Claude Code account, the plan's
+// weekly usage and each model's own weekly usage (Fable), read every USAGE_MS: a bar with a tick
+// where the week has got to and the percentage, then the time left until the reset.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, exec, spaces, theme, window } from "herdr";
+import { agents, appHome, exec, readTextFile, spaces, theme, window } from "herdr";
 
 const TICK = 1000 / 12;
 const FONT_SIZE = 11;
@@ -21,6 +23,49 @@ const STATS = "head -1 /proc/stat; grep -E '^(MemTotal|MemAvailable):' /proc/mem
 // From this percentage a figure turns the working color, from the next the blocked color.
 const BUSY = 75;
 const FULL = 90;
+
+const USAGE_MS = 5 * 60 * 1000;
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+const BAR = 72;
+// Asks Claude Code for what /usage shows, without sending anything to a model, saving a session or
+// running the user's hooks.
+const CLAUDE = "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence";
+// The accounts the bars show: a JSON array of {label, on, config}, the machine to ask (this computer
+// when left out) and the account's CLAUDE_CONFIG_DIR (Claude Code's own when left out). Without the
+// file, this computer's account, unlabelled.
+const ACCOUNTS = () => `${appHome()}/data/fathom-field/accounts.json`;
+
+// The account's weekly windows that have a figure: {name, used (percent), resets (ms since the
+// epoch)}. On Windows PowerShell writes the request, as a command line would lose its double quotes,
+// and runs claude.cmd, as its execution policy may refuse claude.ps1. Elsewhere the native
+// installer's ~/.local/bin is added, as a login shell's PATH isn't there.
+async function readUsage({ on, config }) {
+  const r = !on && window()?.platform === "windows"
+    ? await exec("powershell", ["-NoProfile", "-Command", [
+      "cd $env:TEMP",
+      ...(config ? [`$env:CLAUDE_CONFIG_DIR = '${config.replace(/'/g, "''")}'`] : []),
+      "@{type='control_request';request_id='usage';request=@{subtype='get_usage';skip_behaviors=$true}} | ConvertTo-Json -Compress"
+        + ` | claude.cmd --settings '${appHome()}/mods/fathom-field/quiet.json' ${CLAUDE}`,
+    ].join("; ")], { timeout: 60000 })
+    // $1: the account's CLAUDE_CONFIG_DIR, ~/ for the home folder, or empty.
+    : await exec("sh", ["-c", 'cd / && PATH="$HOME/.local/bin:$PATH" d="$1"; case $d in "~/"*) d="$HOME/${d#??}";; esac; '
+      + '[ -n "$d" ] && export CLAUDE_CONFIG_DIR="$d"; '
+      + `echo '{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage","skip_behaviors":true}}' | `
+      + `claude --settings '{"disableAllHooks":true}' ${CLAUDE}`, "sh", config ?? ""],
+    { on, timeout: 60000 });
+  const line = r.stdout.split(/\r?\n/).find((l) => l.includes('"control_response"'));
+  const limits = JSON.parse(line ?? "null")?.response?.response?.rate_limits;
+  if (!limits) throw new Error(r.stderr);
+  return [["week", limits.seven_day], ...(limits.model_scoped ?? []).map((m) => [m.display_name.toLowerCase(), m])]
+    .filter(([, l]) => l && l.utilization !== null)
+    .map(([name, l]) => ({ name, used: l.utilization_precise ?? l.utilization, resets: Date.parse(l.resets_at) }));
+}
+
+// The time until ms since the epoch, as 2d5h, 5h12m or 12m.
+function until(ms) {
+  const m = Math.max(0, Math.round((ms - Date.now()) / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return d > 0 ? `${d}d${h % 24}h` : h > 0 ? `${h}h${m % 60}m` : `${m}m`;
+}
 
 const garble = (text) =>
   [...text].map((c) => (c === " " ? c : GARBLE[Math.floor(Math.random() * GARBLE.length)])).join("");
@@ -55,8 +100,47 @@ export default class FathomField extends View {
     this.load = null;
     this.lastCpu = null;
     this.machine = undefined;
+    this.usage = null;
     this.poll(cx);
     cx.timer.every(POLL_MS, (later) => this.poll(later));
+    this.pollUsage(cx);
+    cx.timer.every(USAGE_MS, (later) => this.pollUsage(later));
+  }
+
+  pollUsage(cx) {
+    if (this.readingUsage || window()?.visible === false) return;
+    this.readingUsage = true;
+    cx.spawn(async (cx) => {
+      // An account shows nothing while Claude Code can't tell, as with no subscription; a broken file, none.
+      try {
+        const accounts = JSON.parse(await readTextFile(ACCOUNTS()).catch(() => "[{}]"));
+        this.usage = await Promise.all(accounts.map(async (a) => ({ label: a.label, windows: await readUsage(a).catch(() => []) })));
+      } catch { this.usage = null; }
+      this.readingUsage = false;
+      cx.notify();
+    });
+  }
+
+  // Per account: its label, each weekly window's bar, filled in the done color and louder from BUSY
+  // and FULL percent, then the time left until the plan's week resets.
+  usageMeters(t) {
+    return h_flex().gap(18).items_center().children((this.usage ?? []).filter((a) => a.windows.length > 0).map((a) =>
+      h_flex().gap(12).items_center()
+        .when(Boolean(a.label), (el) => el.child(div().text_color(t.foreground).child(a.label)))
+        .children(a.windows.map((u) => {
+          const color = u.used >= FULL ? t.blocked : u.used >= BUSY ? t.working : t.done;
+          const pace = Math.min(1, Math.max(0, 1 - (u.resets - Date.now()) / WEEK_MS));
+          const at = new Date(u.resets);
+          const when = `${at.getMonth() + 1}/${at.getDate()} ${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+          return h_flex().gap(6).items_center()
+            .tooltip(`${a.label ? `${a.label} ` : ""}${u.name}: ${u.used}% used, ${Math.round(pace * 100)}% of the week gone, resets ${when}`)
+            .child(div().text_color(t.dim).child(u.name))
+            .child(div().relative().w(BAR).h(5).rounded_full().bg(t.border)
+              .child(div().absolute().left(0).top(0).h_full().w((BAR * Math.min(100, u.used)) / 100).rounded_full().bg(color))
+              .child(div().absolute().left(BAR * pace - 0.5).top(-2).w(1).h(9).bg(t.foreground)))
+            .child(div().text_color(color).child(`${Math.round(u.used)}%`));
+        }))
+        .child(div().text_color(t.dim).child(until(a.windows[0].resets)))));
   }
 
   // One reading. The CPU use is the share of the time since the last reading that was not idle.
@@ -144,7 +228,7 @@ export default class FathomField extends View {
       .items_center()
       .font_family(FONT)
       .text_size(FONT_SIZE)
-      .child(this.meters(t))
+      .child(h_flex().gap(14).items_center().child(this.meters(t)).child(this.usageMeters(t)))
       .child(label);
   }
 }
