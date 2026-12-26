@@ -5,12 +5,14 @@
 // with the look changed; the helpers above it are copied because base.js doesn't export them.
 // Agents can be hidden: they leave the list for a folded Hidden group under it, above Settings,
 // kept in shared "fathom-agents.hidden" until shown again or their terminal is gone.
+// A third sort groups agents by account: the config folder each runs with (Claude Code's
+// CLAUDE_CONFIG_DIR, Codex's CODEX_HOME), named in ACCOUNTS.
 import Agents from "./base.js";
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, settings, exec, readTextFile, appHome } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -70,6 +72,7 @@ const kidStatus = (k, listed) => {
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
   { id: "grouped", label: "Grouped by space", icon: "layers" },
+  { id: "account", label: "Grouped by account", icon: "server" },
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
@@ -95,18 +98,71 @@ const panel = (t) => (t.canvas ?? t.background).slice(0, 7) + "66";
 // A section's label, in the list's own type.
 const sectionLabel = (t, text) => div().text_size(12).font_semibold().text_color(t.muted).child(text);
 const HIDDEN = "fathom-agents.hidden";
+const HIDDEN_HEIGHT = "fathom-agents.hidden-height";
 const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : "");
+// Account names by config folder, in the order their groups show: {"~/work/.claude": "work", ...}.
+// A folder not named shows as itself; an agent without one, as its program.
+const ACCOUNTS = () => `${appHome()}/data/fathom-agents/accounts.json`;
+// Prints "terminal folder" for each of the user's processes started in a Herdr terminal with a
+// CLAUDE_CONFIG_DIR or CODEX_HOME, the folder under ~ when in the home folder.
+const SCAN = `for d in /proc/[0-9]*; do [ -O "$d" ] || continue; { tr '\\0' '\\n' < "$d/environ"; } 2>/dev/null | awk -v h="$HOME" '
+/^HC_TERMINAL_ID=/ { t = substr($0, 16) }
+/^(CLAUDE_CONFIG_DIR|CODEX_HOME)=/ { c = substr($0, index($0, "=") + 1) }
+END { if (t != "" && c != "") { if (index(c, h "/") == 1) c = "~" substr(c, length(h) + 1); print t, c } }'; done | sort -u`;
 
 export default class MyAgents extends Agents {
   init(p, cx) {
     super.init(p, cx);
     this.folded?.add("hidden");
+    this.hiddenHeight = shared(HIDDEN_HEIGHT);
+    // Positions kept by the mod: an area left out of the tree, or under a parent that gained an
+    // id, would otherwise start again at the top.
+    this.listScroll = ScrollHandle.new();
+    this.hiddenScroll = ScrollHandle.new();
+    // Each agent's config folder, null when it has none; filled by scan().
+    this.folders = new Map();
+    this.names = {};
+    readTextFile(ACCOUNTS()).then((text) => { this.names = JSON.parse(text); cx.notify(); }).catch(() => {});
+  }
+
+  // Reads the config folders of the agents on machine ("" for this computer). /proc is Linux only:
+  // elsewhere the agents go by their program.
+  scan(machine, addresses, cx) {
+    this.scanning ??= new Set();
+    if (this.scanning.has(machine)) return;
+    this.scanning.add(machine);
+    cx.spawn(async (cx) => {
+      const r = machine || window()?.platform === "linux"
+        ? await exec("sh", ["-c", SCAN], { on: machine || undefined, timeout: 20000 }).catch(() => ({ stdout: "" }))
+        : { stdout: "" };
+      const found = new Map(r.stdout.split("\n").filter(Boolean).map((l) => {
+        const [id, ...folder] = l.split(" ");
+        return [machine ? `${machine}/${id}` : id, folder.join(" ")];
+      }));
+      for (const a of addresses) this.folders.set(a, found.get(a) ?? null);
+      this.scanning.delete(machine);
+      cx.notify();
+    });
+  }
+
+  // The sort menu, from SORTS above (base.js keeps its own two).
+  sortMenu(t) {
+    const on = sortOf().id;
+    return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
+      .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child("Sort agents"))
+      .children(SORTS.map((s) => h_flex().id(`sort-${s.id}`).h(31).px(8).gap(9).rounded(7).items_center()
+        .text_color(t.foreground).hover((el) => el.bg(t.hover))
+        .on_click(() => { setShared("agents.sort", s.id); closeOverlay(props().overlay); })
+        .child(svg(`mods/workspace-chrome/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
+        .child(div().flex_1().child(s.label))
+        .when(s.id === on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground)))));
   }
 
   render(cx) {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
     const collapsed = narrow();
+    const zoom = Number(settings().zoom) || 1;
     const sort = sortOf();
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
@@ -130,11 +186,31 @@ export default class MyAgents extends Agents {
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
+    const byAccount = sort.id === "account";
+    // By account: the agents whose folder isn't known yet are read, a machine at a time.
+    const account = (a) => {
+      const folder = this.folders.get(a.address);
+      return folder ? (this.names[folder] ?? folder) : a.program?.name || "Other";
+    };
+    if (byAccount) {
+      // An agent that left is read again when it comes back: the terminal may run another account.
+      for (const address of this.folders.keys()) if (!this.listed.has(address)) this.folders.delete(address);
+      const unknown = list.filter((a) => !this.folders.has(a.address));
+      for (const machine of new Set(unknown.map((a) => machineOf(a.address)))) {
+        this.scan(machine, unknown.filter((a) => machineOf(a.address) === machine).map((a) => a.address), cx);
+      }
+    }
     // A helper's done is its own row's news: it doesn't pull a working parent out of Working.
     const kidRank = (k) => { const s = kidStatus(k, this.listed); return RANK[s === "done" ? "idle" : s] ?? 0; };
     const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => kidRank(s.t)))]));
     const rankOf = (a) => urgency.get(a.address);
-    if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
+    if (byPriority || byAccount) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
+    if (byAccount) {
+      // Named accounts in ACCOUNTS's order, then the others by name; within one, by priority.
+      const named = Object.values(this.names);
+      const order = (a) => { const i = named.indexOf(account(a)); return i < 0 ? named.length : i; };
+      list = [...list].sort((x, y) => order(x) - order(y) || account(x).localeCompare(account(y)));
+    }
     const pinned = list.filter((a) => a.pinned);
     const rest = list.filter((a) => !a.pinned);
     list = [...pinned, ...rest];
@@ -252,7 +328,7 @@ export default class MyAgents extends Agents {
         .child(svg(`mods/fathom-agents/${isHidden ? "eye" : "eye-off"}.svg`).size(13));
       // Under a space header the space goes without saying; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the row names its space.
-      const full = byPriority || isPinned;
+      const full = byPriority || byAccount || isPinned;
       const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       return h_flex()
         .id(`ag-${a.address}`)
@@ -292,9 +368,9 @@ export default class MyAgents extends Agents {
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }] : [];
     for (const a of rest) {
       const r = rankOf(a) || RANK.idle;
-      const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
+      const id = byPriority ? `sec-${r}` : byAccount ? `acc-${account(a)}` : `sp-${a.space}`;
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
-      else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
+      else groups.push({ id, label: byPriority ? SECTION[r] : byAccount ? account(a) : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
     }
 
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.
@@ -318,7 +394,7 @@ export default class MyAgents extends Agents {
           cx.notify();
         })
         .child(div().truncate().text_color(t[g.status] ?? t.dim).child(g.label))
-        .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
+        .when(byPriority || byAccount || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
         .child(div().flex_1())
         .when(!open, (el) => el
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
@@ -352,7 +428,7 @@ export default class MyAgents extends Agents {
                 .text_size(11)
                 .text_color(t.dim)
                 .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
+                .on_click(() => openOverlay({ mod: "fathom-agents", kind: "popup", width: 200, height: 171, props: { sortMenu: true } }))
                 .tooltip(`Sort agents: ${sort.label}`)
                 .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
             ),
@@ -361,11 +437,39 @@ export default class MyAgents extends Agents {
       .when(list.length === 0 && !hiddenAgents.length && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
-      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
+      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").track_scroll(this.listScroll).children(rows))
       // Hidden stays at the bottom, above Settings, wherever the list is scrolled.
-      .when(!collapsed && hiddenAgents.length > 0, (el) => el.child(v_flex().flex_none().px(8).pb(8).border_t(1).border_color(t.border)
-        .child(header({ id: "hidden", label: "Hidden", status: null, members: hiddenAgents }))
-        .when(!this.folded.has("hidden"), (el) => el.child(v_flex().id("ag-hidden").max_h(240).overflow_y_scrollbar().children(hiddenAgents.flatMap(withKids))))))
+      // A scroll area scrolls only with a set height (max_h alone clips): rows are 30px, sub-rows 26px.
+      // Dragging the line above it sets its height, kept in shared HIDDEN_HEIGHT; a double-click
+      // gives it back its own.
+      .when(!collapsed && hiddenAgents.length > 0, (el) => {
+        const open = !this.folded.has("hidden");
+        const items = open ? hiddenAgents.flatMap(withKids) : [];
+        const content = hiddenAgents.length * 30 + (items.length - hiddenAgents.length) * 26;
+        const height = Math.min(this.hiddenHeight ?? 240, content);
+        return el
+          .on_size_change((size) => { this.panelPx = size.height; })
+          .on_window_mouse_move((e, cx) => {
+            if (!this.drag) return;
+            if (e.pressed_button !== "left") { this.drag = null; return; }
+            // The list above keeps at least about two rows.
+            const most = Math.max(30, Math.min(content, (this.panelPx ?? 0) / zoom - 160));
+            this.hiddenHeight = Math.min(most, Math.max(30, this.drag.px - (e.position.y - this.drag.y) / zoom));
+            cx.notify();
+          })
+          .on_window_mouse_up("left", () => { if (this.drag) { this.drag = null; setShared(HIDDEN_HEIGHT, this.hiddenHeight); } })
+          .child(div().id("ag-hidden-split").h(7).flex_none().flex().flex_col().justify_center()
+            .when(open, (s) => s.cursor_row_resize().hover((st) => st.bg(t.hover))
+              .on_mouse_down("left", (e, cx) => {
+                cx.stop_propagation();
+                if (e.click_count === 2) { this.drag = null; this.hiddenHeight = null; setShared(HIDDEN_HEIGHT, null); cx.notify(); return; }
+                this.drag = { y: e.position.y, px: height };
+              }))
+            .child(div().h(1).w_full().bg(t.border)))
+          .child(v_flex().flex_none().px(8).pb(8)
+            .child(header({ id: "hidden", label: "Hidden", status: null, members: hiddenAgents }))
+            .when(open, (el) => el.child(v_flex().id("ag-hidden").h(height).overflow_y_scrollbar().mode("always").track_scroll(this.hiddenScroll).children(items))));
+      })
       .when(collapsed, (el) =>
         el.child(
           h_flex()
