@@ -8,11 +8,11 @@ A deep blue layout for the [Herdr](https://herdr.dev) desktop app, with its mods
 - A lone pane centered at 1000px; double-click between panes to even their widths
 - Files with a filter box; Changes as Staged and unstaged folder trees with stage buttons and the
   branch; right-click menus on both (rename, download, trash, discard)
-- Skills panel
+- Skills and slash commands panel
+- A pane running Claude Code can be shown as a chat, on this computer or another machine
+- Git Bash and PowerShell panels on Windows, and panels for programs of your own, on any machine
 - Ctrl+click a Markdown path to read it, an image path to enlarge it
-- Agent counts and machine load in the bottom strip
-- With [herdr-webtab](https://github.com/Stormxftw/herdr-webtab) installed: a Web panel, and Open in
-  web panel on a terminal selection's right-click menu
+- Agent counts, machine load and Claude Code usage in the bottom strip
 
 ## Install
 
@@ -23,18 +23,16 @@ Copy `layouts/`, `themes/`, `backgrounds/` and `mods/` into `~/.config/herdr-app
 herdr-app do layout.switch --name fathom
 ```
 
-For the Web panel, install herdr-webtab (Node 22+, Chrome or Edge): `node install.mjs --no-guard
---no-agents` in its clone.
-
 Claude Code theme: copy `claude-code/fathom.json` to `~/.claude/themes/` and pick `custom:fathom`.
 
 ## Runs
 
 `sh`, `tar`, `git`, `gio trash` / PowerShell / `osascript` for file actions, `/proc` reads for the
-load, `hc` for other machines. No network. The macOS file actions are untested.
+load, `hc` for other machines. `claude` for the usage bars and the command lists; `perl` for the
+chat (Git for Windows brings it). The macOS file actions are untested, and the chat finds Claude Code
+only on Windows and Linux.
 
 ## License
 
 Apache License 2.0. `mods/markdown-viewer` is [herdr-markdown](https://github.com/jgrecoarroyo/herdr-markdown)
-by Juan Greco, MIT. `mods/fathom-web/base.js` is from herdr-webtab by Joseph Shaw, Apache 2.0
-(`mods/fathom-web/NOTICE`).
+by Juan Greco, MIT.
