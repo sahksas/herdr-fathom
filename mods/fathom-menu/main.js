@@ -1,7 +1,6 @@
 // Herdr's context menu for the fathom layout: Star or Unstar on top of a space's items, no
-// Close on a starred space, closing a starred space's last tab or pane opens a fresh tab
-// first, and, with webtab installed, Open in web panel for a terminal's selection. A copy of
-// Herdr's shipped mods/menu/main.js (herdr-app, Apache License 2.0) with those parts added.
+// Close on a starred space, and closing a starred space's last tab or pane opens a fresh tab
+// first. A copy of Herdr's shipped mods/menu/main.js (herdr-app, Apache License 2.0) with those parts added.
 // Context menus (Herdr's items). Opened as a popup with
 // props { tab: "pane" | "tab" | "space" | "global", target }.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
@@ -9,7 +8,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec, readTextFile, appHome } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec } from "herdr";
 import { shared, setShared } from "herdr";
 
 // Stars, as fathom-spaces keeps them: { id, machine, folder, name, named } in shared state.
@@ -49,7 +48,7 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
-function items(p, git, web) {
+function items(p, git) {
   p = p ?? {};
   const tg = p.target ?? {};
   switch (p.tab) {
@@ -64,7 +63,6 @@ function items(p, git, web) {
       // no pane to split, zoom or close: its pane is the block's id.
       const inTab = panes().some((pane) => pane.pane === tg.pane);
       return [
-        ...(web && term?.selection ? [["Open in web panel", "web", { terminal: term.address }]] : []),
         ...(inTab
           ? [
               ["Rename", "pane.rename", { pane: tg.pane }],
@@ -113,7 +111,6 @@ function items(p, git, web) {
 
 function menuIcon(command, args) {
   if (command === "star") return "mods/fathom-spaces/star.svg";
-  if (command === "web") return "mods/fathom-tabs/web.svg";
   const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
@@ -177,15 +174,9 @@ export default class Menu extends View {
   init(_props, cx) {
     this.at = 0;
     this.git = null;
-    this.web = false;
     this.handle = cx.focus_handle();
     this.handle.focus();
     const p = props();
-    if (p?.tab === "pane")
-      cx.spawn(async (cx) => {
-        this.web = Boolean(await readTextFile(`${appHome()}/mods/webtab/mod.json`).catch(() => null));
-        cx.notify();
-      });
     const space = p?.tab === "space" && spaces().find((s) => s.id === p.target?.id);
     const folder = space && place(space);
     if (folder)
@@ -196,18 +187,11 @@ export default class Menu extends View {
   }
 
   choose(i, cx) {
-    const it = items(props(), this.git, this.web)[i];
+    const it = items(props(), this.git)[i];
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "star") toggleStar(it[2].id);
-    else if (it[1] === "web") {
-      // fathom-web reads the copied selection from the clipboard.
-      run("pane.focus", it[2]);
-      run("terminal.copy");
-      setShared("fathom-web.open", { at: Date.now() });
-      run("layout.select", { stack: "panel-body", child: "web" });
-      run("layout.show", { id: "panel" });
-    } else if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
+    else if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
     else {
       keepStarredSpace(it[1], it[2]);
       run(it[1], it[2]);
@@ -216,7 +200,7 @@ export default class Menu extends View {
 
   render(cx) {
     const t = theme();
-    const list = items(props(), this.git, this.web);
+    const list = items(props(), this.git);
     return v_flex()
       .id("menu")
       .track_focus(this.handle)

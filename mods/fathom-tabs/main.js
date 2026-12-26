@@ -1,6 +1,8 @@
-// Herdr's tab bar, plus Skills and Web buttons beside Files and Changes that show the skills and
-// web panels (the `skills` and `web` blocks of the layout's panel-body stack). Web shows only when
-// webtab (github.com/Stormxftw/herdr-webtab) is installed. As in Herdr's own layout, the shown tab
+// Herdr's tab bar, plus a Skills button beside Files and Changes, and on Windows Git Bash
+// and PowerShell, that show those panels (blocks of the layout's panel-body stack), and one for each program in
+// data/fathom-tabs/shells.json. Each shell is one
+// terminal for the whole window, started here, and its block added, when its panel opens; the panel
+// closes when it exits. As in Herdr's own layout, the shown tab
 // joins the surface below it: the bar is painted around it, so the seabed under the panes shows
 // through the tab.
 //
@@ -9,7 +11,8 @@
 import Tabs from "./base.js";
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, focused, readTextFile, appHome } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, focused, terminals, hc, home, notify, appHome } from "herdr";
+import * as fs from "fs/promises";
 
 // Copied from base.js, which doesn't export them; render() below needs them.
 function find(node, id) {
@@ -26,6 +29,22 @@ const CHROME = "#224ac0";
 // The shown tab's height; the bar paints the rest of its height above it. The scroll row starts
 // with a spacer, so tab i is its item i + 1.
 const TAB_HEIGHT = 35;
+// The shell panels by block id: the terminal's name, as the block shows it, and what it runs. PowerShell
+// goes without its profile, which can start another shell inside Herdr. The two are for Windows; the
+// person's own come from OWN: [{id, label, argv, on}], on: the machine (this computer when left out).
+const SHELLS = {
+  "git-bash": { windows: true, label: "Git Bash", name: "fathom-git-bash", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "--login", "-i"] },
+  "powershell": { windows: true, label: "PowerShell", name: "fathom-powershell", argv: ["pwsh", "-NoLogo", "-NoProfile"] },
+};
+const OWN = () => `${appHome()}/data/fathom-tabs/shells.json`;
+// The shell's terminal as Herdr's commands and blocks name it.
+const address = ({ on, name }) => (on ? `${on}/${name}` : name);
+// A shell's block in the layout, framed like a pane.
+const shellBlock = (id) => ({
+  id, type: "block", content: { terminal: address(SHELLS[id]) }, background: "background", radius: 12,
+  border: { width: 1, color: "#f3f5f933" }, focus: { border: { width: 1, color: "#f3f5f9b3" } },
+});
+const isLive = (id) => terminals().some((x) => x.name === SHELLS[id].name && x.state === "live");
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
@@ -59,7 +78,9 @@ export default class MyTabs extends Tabs {
   init(p, cx) {
     super.init(p, cx);
     cx.spawn(async (cx) => {
-      this.web = Boolean(await readTextFile(`${appHome()}/mods/webtab/mod.json`).catch(() => null));
+      const text = await fs.readFile(OWN(), "utf8").catch(() => null);
+      if (!text) return;
+      for (const { id, ...shell } of JSON.parse(text)) SHELLS[id] = { ...shell, name: `fathom-${id}` };
       cx.notify();
     });
     // keys.json binds the close keys here: "fathom-tabs.close" closes the shown tab as its × does, and
@@ -81,8 +102,47 @@ export default class MyTabs extends Tabs {
     });
   }
 
-  // Copied from base.js render(); the lines with "skills", "web" and "fathom-menu", and closeTab, are the additions.
-  render() {
+  // Shows a shell's panel, its terminal started first: a block shown before its terminal runs
+  // fails to attach and doesn't try again until it is shown anew. Herdr takes the block out of the
+  // layout when its terminal ends, so it is put back here.
+  openShell(id, cx, focus) {
+    const { label, name, argv, on } = SHELLS[id];
+    cx.spawn(async (cx) => {
+      if (!isLive(id)) {
+        this.starting = id;
+        const r = await hc(["run", "--bg", "--rm", "--no-parent", "--name", name, ...(on ? ["--on", on] : ["--cwd", home()]), "--", ...argv]);
+        // The name is taken when the terminal runs already but isn't listed yet.
+        if (r.code !== 0 && !(r.stdout + r.stderr).includes("name_taken")) {
+          this.starting = null;
+          return notify({ title: `Cannot open ${label}`, body: r.stderr.trim(), level: "error" });
+        }
+      }
+      const tree = layout(), body = find(tree, "panel-body");
+      if (!body.children.some((c) => c.id === id)) {
+        body.children.push(shellBlock(id));
+        run("layout.set", { layout: tree });
+      }
+      run("layout.select", { stack: "panel-body", child: id });
+      run("layout.show", { id: "panel" });
+      if (focus) cx.timer.after(100, () => run("pane.focus", { terminal: address(SHELLS[id]) }));
+    });
+  }
+
+  // Closes the panel when the shell it shows exits: its block is gone, and another would show. A panel that comes back without one (a space's panel
+  // restored after a restart) is closed and opened with a new one.
+  syncShell(panel, body, cx) {
+    const open = panel && !panel.hidden && SHELLS[body?.active] ? body.active : null;
+    if (this.starting && isLive(this.starting)) this.starting = null;
+    if (open && this.starting !== open && !isLive(open)) {
+      run("layout.hide", { id: "panel" });
+      if (this.shellOpen !== open) this.openShell(open, cx, false);
+    }
+    if (this.shellOpen && panel && !panel.hidden && !body.children.some((c) => c.id === this.shellOpen)) run("layout.hide", { id: "panel" });
+    this.shellOpen = open;
+  }
+
+  // Copied from base.js render(); the lines with "skills", "fathom-menu" and SHELLS, and closeTab and syncShell, are the additions.
+  render(cx) {
     const t = theme();
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
@@ -131,15 +191,18 @@ export default class MyTabs extends Tabs {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "skills", ...(this.web ? ["web"] : [])];
+    const shells = Object.keys(SHELLS).filter((id) => !SHELLS[id].windows || w?.platform === "windows");
+    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "skills", ...shells.filter((id) => find(body, id))];
     this.syncPanel(space, panel, body, enabled);
+    this.syncShell(panel, body, cx);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(26).px(8).gap(5).flex_none().items_center().rounded(6)
         .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click(() => {
+        .on_click((_e, cx) => {
           if (on) run("layout.hide", { id: "panel" });
+          else if (SHELLS[id]) this.openShell(id, cx, true);
           else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
         }).child(svg(icon).size(14)).child(label);
     };
@@ -156,7 +219,7 @@ export default class MyTabs extends Tabs {
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .child(panelButton("skills", "Skills", "mods/fathom-tabs/skills.svg"))
-      .when(Boolean(this.web), el => el.child(panelButton("web", "Web", "mods/fathom-tabs/web.svg")))
+      .children(shells.map((id) => panelButton(id, SHELLS[id].label, "mods/workspace-chrome/terminal.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close")))));
