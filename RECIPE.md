@@ -124,7 +124,11 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   field for an answer of your own where the terminal takes one (Ctrl+Enter or Answer sends it), and
   Cancel, also Esc. One the chat can't read shows a button to the terminal. Behind it all is the
   panes' pattern. Show earlier reads further back.
-- Ctrl+click a `.md`, `.markdown` or `.mdx` path: opens in `markdown-viewer` split to the right.
+- Ctrl+click a file's path: opens in `markdown-viewer` split to the right, Markdown rendered and any
+  other text file as source, colored by its extension, with the line of a `:42` selected. A local file
+  that isn't text up to 1 MiB goes to the system's opener; one on another machine shows a notice.
+  Copy copies the whole file; Download puts it in this computer's Downloads under its own name, ` (1)`
+  when taken, from another machine too.
 - Ctrl+click an image path: shows it over the window, dimmed `#00000066`, path underneath. Click or
   Esc closes it. A right-click opens a menu: Copy image puts it on the clipboard as a picture
   (PowerShell, `osascript`, `wl-copy` or `xclip`); Download copies it to Downloads under its own
@@ -135,7 +139,7 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
 ## Built from
 
 - `layouts/fathom.json`: `title: "Fathom"`, `titlebar: "none"`, `terminal_menu: "fathom-menu"`,
-  `link_handlers: ["fathom-md-link", "fathom-image-view"]`, `terminal_padding: [14, 12]`,
+  `link_handlers: ["fathom-image-view", "fathom-md-link"]`, `terminal_padding: [14, 12]`,
   `terminal_opacity: 0`, color overrides `background: #15308f00`, `canvas: #15308fff`,
   `chrome: #224ac000` so the background images show.
 - `fathom-spaces`, `fathom-agents`, `fathom-tabs`, `fathom-pane`, `fathom-files`, `fathom-changes`:
@@ -170,8 +174,8 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   another element would lose the selection and the place in the list.
 - `fathom-gap`: fills `center-left` and `center-right`; a left press runs `pane.focus` on the
   focused pane. Without it, a press there leaves no element with the keyboard.
-- `markdown-viewer`: [herdr-markdown](https://github.com/jgrecoarroyo/herdr-markdown) with a Copy button in
-  its header that copies the whole file.
+- `markdown-viewer`: [herdr-markdown](https://github.com/jgrecoarroyo/herdr-markdown) with Copy and
+  Download buttons in its header, and other text files shown as source (`props.line` selects a line).
 - `keys.json`: `ctrl-shift-m` / `cmd-shift-o` to `mod.open:markdown-viewer`.
 - `claude-code/fathom.json`: a Claude Code theme in the same colors.
 - Programs: `sh` with `/proc` and `df` for the strip; `claude` (`claude.cmd` through PowerShell on

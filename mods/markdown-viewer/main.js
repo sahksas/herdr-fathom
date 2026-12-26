@@ -6,20 +6,22 @@
 //   opens straight away. Enter opens it in a new tab, cmd-Enter in a split beside the
 //   terminal; type to filter, or type/paste a path.
 // - As a pane (props: { file, on }): the file rendered, reloaded when it changes, with
-//   Source/Preview, links to other .md files followed in place (Back), web links in the
-//   browser.
+//   Source/Preview (any other text file: its source, props.line selected), Copy, Download,
+//   links to other .md files followed in place (Back), web links in the browser.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Editor, EditorState, TextView } from "gpui-base";
-import { focused, panes, hc, exec, run, theme, settings, props, closeOverlay, home, appHome, readTextFile, watchFolder, nextCommand, window } from "herdr";
+import { focused, panes, hc, exec, run, theme, settings, props, closeOverlay, home, appHome, readTextFile, watchFolder, nextCommand, notify, window } from "herdr";
 import * as fs from "fs/promises";
 import { mentions, existing } from "./paths.js";
 import { icon as drawIcon, writeIcons } from "./icons.js";
+import { download } from "./download.js";
 import { blocks, loadLocal, loadWeb, pruneOld } from "./pictures.js";
 
 const DATA = () => `${appHome()}/data/markdown-viewer`;
 const mac = () => window()?.platform === "macos";
 const base = (p) => p.slice(p.lastIndexOf("/") + 1);
 const dir = (p) => p.slice(0, p.lastIndexOf("/")) || "/";
+const isMarkdown = (p) => /\.(md|markdown|mdx)$/i.test(p);
 const pretty = (p) => { const h = home(); return p === h || p.startsWith(h + "/") ? "~" + p.slice(h.length) : p; };
 
 // Names people write after ``` that the code editor knows by another name. It has no TypeScript or
@@ -47,7 +49,7 @@ export default class Markdown extends View {
   init(_props, cx) {
     const p = props() ?? {};
     cx.spawn(async (cx) => { await writeIcons().catch(() => null); cx.notify(); });
-    if (p.file) this.viewer = new Viewer(p.file, p.on ?? null, cx);
+    if (p.file) this.viewer = new Viewer(p.file, p.on ?? null, p.line, cx);
     else this.picker = new Picker(p.overlay, cx);
   }
   render(cx) { return (this.viewer ?? this.picker).render(cx); }
@@ -148,8 +150,8 @@ class Picker {
 const body = (text) => text.replace(/^---\n[\s\S]*?\n---\n/, "");
 
 class Viewer {
-  constructor(file, on, cx) {
-    this.file = file; this.on = on; this.history = []; this.text = null; this.error = null;
+  constructor(file, on, line, cx) {
+    this.file = file; this.on = on; this.line = line; this.history = []; this.text = null; this.error = null;
     this.source = localStorage.getItem("source") === "1"; this.editor = null; this.gen = 0;
     this.parts = []; this.pictures = {};
     pruneOld();
@@ -157,6 +159,9 @@ class Viewer {
     this.listen(cx);
     cx.timer.every(on ? 3000 : 15000, (cx) => this.reload(cx)); // a remote file can't be watched; a local one is, this is the backstop
   }
+
+  // Whether the text shows as it is: always for a file that isn't Markdown.
+  plain() { return this.source || !isMarkdown(this.file); }
 
   // open.sh (the Markdown Router on macOS, while Herdr is in front) asks a viewer that's showing to
   // take the file: it writes data/markdown-viewer/request.json and runs `markdown-viewer.show`.
@@ -198,11 +203,19 @@ class Viewer {
   set(text, cx) {
     this.text = text;
     const before = this.parts;
-    this.parts = blocks(body(text), this.file);
+    this.parts = isMarkdown(this.file) ? blocks(body(text), this.file) : [];
     this.keepOrMakeCode(before);
     this.checkPictures(cx);
     if (this.editor) this.editor.set_value(text);
-    else if (this.source) this.editor = this.makeEditor(text);
+    else if (this.plain()) {
+      this.editor = this.makeEditor(text);
+      if (this.line) {
+        const lines = text.split("\n"), start = lines.slice(0, this.line - 1).join("\n").length + (this.line > 1 ? 1 : 0);
+        this.editor.set_selected_range({ start, end: start + (lines[this.line - 1] ?? "").length });
+        this.editor.focus(); // the selection shows only with the keyboard there
+        this.line = null;
+      }
+    }
   }
 
   // One read-only code editor per block, made here because that can't happen while drawing. A block
@@ -232,6 +245,17 @@ class Viewer {
     this.copied = what;
     cx.notify();
     cx.timer.after(1500, (cx) => { if (this.copied === what) { this.copied = null; cx.notify(); } });
+  }
+
+  // Into this computer's Downloads folder, wherever the file is.
+  download(cx) {
+    if (this.downloading) return;
+    this.downloading = true; cx.notify();
+    cx.spawn(async (cx) => {
+      try { notify({ title: `Downloaded ${await download(this.file, this.on)}`, body: "It is in your Downloads folder." }); }
+      catch (e) { notify({ title: `Cannot download ${base(this.file)}`, body: String(e?.message ?? e), level: "error" }); }
+      this.downloading = false; cx.notify();
+    });
   }
 
   // A soft block with its language and a copy button in the corner.
@@ -301,8 +325,8 @@ class Viewer {
   }
 
   makeEditor(value) {
-    const t = theme();
-    return EditorState.new({ language: "markdown", value, readonly: true, soft_wrap: true, folding: false,
+    const t = theme(), ext = isMarkdown(this.file) ? "md" : base(this.file).split(".").pop().toLowerCase();
+    return EditorState.new({ language: LANGUAGES[ext] ?? ext, value, readonly: true, soft_wrap: true, folding: false,
       font_family: settings().font_family, font_size: 13,
       syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6, punctuation: t.muted } });
   }
@@ -341,7 +365,7 @@ class Viewer {
     else if (!path.startsWith("/")) path = `${dir(this.file)}/${path}`;
     path = path.split("/").reduce((acc, part) => part === ".." ? acc.slice(0, -1) : part === "." || part === "" ? acc : [...acc, part], []).join("/");
     path = "/" + path;
-    if (/\.(md|markdown|mdx)$/i.test(path)) { this.history.push(this.file); this.file = path; this.load(cx); cx.notify(); }
+    if (isMarkdown(path)) { this.history.push(this.file); this.file = path; this.load(cx); cx.notify(); }
     else if (!this.on) reveal(path);
   }
 
@@ -358,7 +382,7 @@ class Viewer {
       .child(drawIcon(icon).size(14)).when(Boolean(title), (e) => e.child(title));
     const content = this.error ? div().p(20).text_color(t.ansi1).child(this.error)
       : this.text === null ? div().p(20).text_color(t.dim).child("Loading…")
-      : this.source
+      : this.plain()
         ? div().flex_1().min_h(0).p(6).when(Boolean(this.editor), (e) => e.child(Editor.new(this.editor).size_full()))
         : div().id("md-scroll").flex_1().min_h(0).overflow_y_scrollbar()
             .child(h_flex().w_full().justify_center()
@@ -378,13 +402,14 @@ class Viewer {
         .child(div().flex_none().text_size(13).font_semibold().child(base(this.file)))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child((this.on ? `${this.on}:` : "") + pretty(dir(this.file))))
         .when(this.text !== null, (e) => e.child(button("md-copy", this.copied === "file" ? "check" : "copy", this.copied === "file" ? "Copied" : "Copy", false, (_e, cx) => this.copy("file", this.text, cx))))
-        .child(button("md-mode", this.source ? "eye" : "code", this.source ? "Preview" : "Source", false, (_e, cx) => {
+        .when(this.text !== null, (e) => e.child(button("md-download", "download", this.downloading ? "Downloading…" : "Download", false, (_e, cx) => this.download(cx))))
+        .when(isMarkdown(this.file), (e) => e.child(button("md-mode", this.source ? "eye" : "code", this.source ? "Preview" : "Source", false, (_e, cx) => {
           this.source = !this.source;
           // Editor state can't be created while drawing, so it's made here (or in set(), on load).
           if (this.source && !this.editor && this.text !== null) this.editor = this.makeEditor(this.text);
           try { localStorage.setItem("source", this.source ? "1" : "0"); } catch {}
           cx.notify();
-        }))
+        })))
         .when(!this.on, (e) => e
           .child(button("md-reveal", "folder", null, false, () => { reveal(this.file); }))
           .child(button("md-external", "external", null, false, () => { openElsewhere(this.file); }))))

@@ -11,7 +11,7 @@ A deep blue layout for the [Herdr](https://herdr.dev) desktop app, with its mods
 - Skills and slash commands panel
 - A pane running Claude Code can be shown as a chat, on this computer or another machine
 - Git Bash and PowerShell panels on Windows, and panels for programs of your own, on any machine
-- Ctrl+click a Markdown path to read it, an image path to enlarge it
+- Ctrl+click a path to read a Markdown or other text file, or to enlarge an image
 - Agent counts, machine load and Claude Code usage in the bottom strip
 
 ## Install

@@ -2,8 +2,8 @@
   "id": "root",
   "type": "row",
   "link_handlers": [
-    "fathom-md-link",
-    "fathom-image-view"
+    "fathom-image-view",
+    "fathom-md-link"
   ],
   "terminal_menu": "fathom-menu",
   "titlebar": "none",
