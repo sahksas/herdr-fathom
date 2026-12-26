@@ -1,17 +1,22 @@
 // Herdr's pane header, plus:
 // - a double-click on the boundary between two side-by-side panes makes the panes of that row
 //   equally wide;
-// - a tab's lone pane, unless zoomed, is kept at most MAX_WIDTH wide in the middle of the window,
-//   in layouts that have the spacers `center-left` and `center-right` beside the tab's block;
+// - a tab's lone pane, unless zoomed, is kept at most MAX_WIDTH wide in the middle of the window
+//   while the panel is closed, in layouts that have the spacers `center-left` and `center-right`
+//   beside the tab's block;
 // - closing the last pane of a starred space (fathom-spaces) opens a fresh shell tab first, so the
 //   space stays;
-// - the folder is followed by its git branch, as in Herdr's own layout.
+// - the folder is followed by its git branch, as in Herdr's own layout;
+// - a pane where Claude Code runs has a button that shows it as a chat (fathom-chat), and back, in
+//   layouts that have the block `chat-layer`. Every header reports where it is, for the chat to go
+//   over its pane.
 //
 // base.js is an unchanged copy of Herdr's shipped mods/pane/main.js (herdr-app, Apache License
 // 2.0), since mods can only import from their own folder. Everything here extends it.
 import Pane from "./base.js";
 import { div, svg } from "gpui-kit";
-import { layout, panes, props, run, settings, shared, spaces } from "herdr";
+import { h_flex } from "gpui-base";
+import { layout, panes, props, run, setShared, settings, shared, spaces, theme } from "herdr";
 
 // Every header copy shares this module, so each one's latest box (window px) is seen by all.
 const boxes = new Map();
@@ -42,6 +47,20 @@ let settlingUntil = 0;
 // button toggles this instead; like a zoom, it ends once the tab holds more than one pane.
 const widened = new Set();
 
+// Each pane's header in window px, for fathom-chat: { x, y, width }, x and y once a pointer event has
+// told them. A new width means the pane moved, so they go until the next one.
+const BOXES = "fathom-pane.boxes";
+function report(pane, { x, y, width }) {
+  const all = shared(BOXES) ?? {};
+  const box = { x: x && Math.round(x), y: y && Math.round(y), width: Math.round(width) };
+  const old = all[pane];
+  if (old?.width === box.width && (box.y === undefined || (old.x === box.x && old.y === box.y))) return;
+  const there = panes().map((p) => p.pane);
+  setShared(BOXES, { ...Object.fromEntries(Object.entries(all).filter(([id]) => there.includes(id))), [pane]: box });
+}
+// The terminals shown as a chat.
+const CHATS = "fathom-chat.terminals";
+
 function hideSpacers(tree) {
   for (const id of ["center-left", "center-right"]) if (shown(node(tree, id))) run("layout.hide", { id });
 }
@@ -60,15 +79,30 @@ export default class MyPane extends Pane {
     const me = this.me();
     if (me && !this.isLone(me)) hideSpacers(layout());
     else if (me && this.lastWidth) this.center(this.lastWidth, cx);
-    return super
+    const header = super
       .render(cx)
       .on_window_mouse_up("left", (e, cx) => this.released(e, cx))
+      .on_window_mouse_move((e) => e.bounds && report(props().pane, e.bounds))
       .on_size_change((size, cx) => {
         const pane = props()?.pane;
-        if (pane) widths.set(pane, size.width);
+        if (pane) { widths.set(pane, size.width); report(pane, size); }
         this.lastWidth = size.width;
         this.center(size.width, cx);
       });
+    const chats = shared(CHATS) ?? [];
+    const chat = chats.includes(me?.terminal);
+    if (me?.program?.key !== "claude" || !node(layout(), "chat-layer")) return header;
+    const t = theme();
+    return header.child(h_flex().id(`ph-chat-${me.pane}`).flex_none().h(20).px(6).gap(5).rounded(4).items_center()
+      .text_size(11).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        const others = chats.filter((a) => a !== me.terminal && panes().some((p) => p.terminal === a));
+        setShared(CHATS, chat ? others : [...others, me.terminal]);
+        run("pane.focus", { pane: me.pane });
+      })
+      .child(svg(`mods/${chat ? "workspace-chrome/terminal" : "fathom-pane/chat"}.svg`).size(12))
+      .child(chat ? "Terminal" : "Chat"));
   }
 
   // Ignores the header's widths for a moment, then looks once more at the last one it reported.
@@ -115,32 +149,53 @@ export default class MyPane extends Pane {
   // Keeps a lone pane MAX_WIDTH wide in the window's middle with the spacers beside the tab.
   // The region is the header's width plus the spacers'. Right after this mod changes the spacers,
   // layout() already holds their new widths while the header still reports its old one, so those
-  // reports wait out the settling time; the window, sidebar or panel changing leaves the spacers
-  // as they were, so the sum holds and the spacers are resized straight away.
+  // reports wait out the settling time; the window or sidebar changing leaves the spacers as they
+  // were, so the sum holds and the spacers are resized straight away. An open panel can leave the
+  // row too narrow for the spacers, which are then shrunk and no longer add up, so the spacers go
+  // while it is open. A row shrunk past them reports no new width either: until the header does,
+  // the sum is not taken again, or each redraw would add the old width to spacers grown by it.
   center(headerWidth, cx) {
     const tree = layout();
     const [left, right] = [node(tree, "center-left"), node(tree, "center-right")];
     const me = this.me();
     if (!left || !right || !me || Date.now() < settlingUntil) return;
+    // A header in a tab not shown keeps its timers but gets no new widths: only the shown tab's
+    // header sizes the spacers, or the two would keep undoing each other.
+    if (!spaces().some((s) => s.active && s.tabs.some((t) => t.active && t.id === me.tab))) return;
     if (!this.isLone(me)) return hideSpacers(tree);
+    // layout() can show the panel's opening or closing only after the header reports its new
+    // width, so while it shows the panel open it is looked at every half second, and the pane is
+    // centered again once the panel is closed.
+    if (shown(node(tree, "panel"))) {
+      if (!this.waiting) {
+        this.waiting = true;
+        const wait = (later) => {
+          if (shown(node(layout(), "panel"))) return later.timer.after(500, wait);
+          this.waiting = false;
+          this.center(this.lastWidth, later);
+        };
+        cx.timer.after(500, wait);
+      }
+      return hideSpacers(tree);
+    }
 
     // In layout px; the header is the card less its border.
     const zoom = Number(settings().zoom) || 1;
     const width = headerWidth / zoom + 2;
     const isShown = Boolean(shown(left) || shown(right));
     if (isShown && Math.abs(width - MAX_WIDTH) <= 2) return;
+    if (isShown && this.sized?.width === headerWidth && this.sized.left === px(left) && this.sized.right === px(right)) return;
     const region = width + px(left) + px(right);
     if (region <= MAX_WIDTH) return hideSpacers(tree);
-    // The window: the sidebar and the work area's padding left of the region, the panel and padding right of it.
-    const body = node(tree, "work-body");
-    const pad = Number(body?.padding) || 0;
-    const panel = shown(node(tree, "panel")) ? px(node(tree, "panel")) + (Number(body?.gap) || 0) : 0;
+    // The window: the sidebar and the work area's padding on each side of the region.
+    const pad = Number(node(tree, "work-body")?.padding) || 0;
     const before = px(node(tree, "sidebar")) + pad;
-    const windowWidth = before + region + panel + pad;
+    const windowWidth = before + region + pad;
     const offset = Math.min(region - MAX_WIDTH, Math.max(0, Math.round(windowWidth / 2 - MAX_WIDTH / 2 - before)));
     this.settle(cx);
-    run("layout.resize", { id: "center-left", px: offset });
-    run("layout.resize", { id: "center-right", px: Math.round(region - MAX_WIDTH - offset) });
+    this.sized = { width: headerWidth, left: offset, right: Math.round(region - MAX_WIDTH - offset) };
+    run("layout.resize", { id: "center-left", px: this.sized.left });
+    run("layout.resize", { id: "center-right", px: this.sized.right });
     if (!isShown) {
       run("layout.show", { id: "center-left" });
       run("layout.show", { id: "center-right" });

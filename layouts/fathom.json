@@ -199,6 +199,16 @@
                   }
                 },
                 {
+                  "id": "chat-layer",
+                  "type": "block",
+                  "size": {
+                    "px": 0
+                  },
+                  "content": {
+                    "mod": "fathom-chat"
+                  }
+                },
+                {
                   "id": "center-right",
                   "type": "column",
                   "size": {
@@ -250,16 +260,6 @@
                       "type": "block",
                       "content": {
                         "mod": "fathom-skills"
-                      }
-                    },
-                    {
-                      "id": "web",
-                      "type": "block",
-                      "content": {
-                        "mod": "fathom-web",
-                        "props": {
-                          "id": "fathom-panel"
-                        }
                       }
                     }
                   ]
