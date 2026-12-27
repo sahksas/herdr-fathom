@@ -112,8 +112,12 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   as heading and answer, and open to the whole question. Claude Code keeps running in the terminal: answers appear a passage at
   a time, and under them what it is doing. Ctrl+Enter (Cmd+Enter on macOS) sends; Enter starts a new
   line. A `/` at the start of a line or after a space lists the commands and skills of that account
-  and folder; Up and Down move, Tab or Enter takes one, which goes in as a chip. Stop or Esc interrupts. A
-  file or a picture is attached by pasting, dropping it on the chat or the Attach button, and shows
+  and folder; Up and Down move, Tab or Enter takes one, which goes in as a chip. Up on the input's
+  first row and Down on its last go through the messages sent, then those of earlier sessions in that folder,
+  and back to the draft. Ctrl+R searches the prompts of all sessions, as in the terminal: Up and Down move,
+  Ctrl+S goes from everywhere to this session to this folder, Enter puts one into the input, Esc ends it.
+  Stop or Esc interrupts. A
+  file or a picture is attached by pasting it or dropping it on the chat, and shows
   over the input until sent; a click takes it off. Pictures you sent and those Claude read show in the
   conversation, 320x200 at most; a click enlarges one. Messages of other Claudes are small notes.
   Under the input are the session's subagents in their colors, each with its task and what it is doing or
@@ -124,6 +128,7 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   field for an answer of your own where the terminal takes one (Ctrl+Enter or Answer sends it), and
   Cancel, also Esc. One the chat can't read shows a button to the terminal. Behind it all is the
   panes' pattern. Show earlier reads further back.
+  A question taller than the chat shows from its top, and stays where it is scrolled to.
 - Ctrl+click a file's path: opens in `markdown-viewer` split to the right, Markdown rendered and any
   other text file as source, colored by its extension, with the line of a `:42` selected. A local file
   that isn't text up to 1 MiB goes to the system's opener; one on another machine shows a notice.
@@ -156,7 +161,7 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   the layout's sizes. The overlay finds the terminal's Claude Code by `HC_TERMINAL_ID` in its
   environment (`/proc` on Linux, the process's memory through `find.ps1` on Windows), its session in
   `sessions/<pid>.json` of the config folder, and reads `projects/*/<session>.jsonl` past the last
-  offset with `transcript.pl`, which waits up to 45s for more and puts the pictures in
+  offset with `transcript.pl` (the prompts for Ctrl+R from `history.jsonl` there), which waits up to 45s for more and puts the pictures in
   `data/fathom-chat/images` of the app home, as `image()` shows only files of that folder; those of
   another machine come through `hc exec`. Pictures not shown for a week are deleted. Subagents
   come from `projects/*/<session>/subagents`: `<id>.meta.json` names one, and the end of `<id>.jsonl`
@@ -199,6 +204,12 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   and opened anew when the pane moves.
 - `terminal.park` takes the terminal off the agents list and ends its keep: it is no way to put a mod
   in a terminal's place.
+- `cx.propagate()` in an action's handler does not give the key to the input's own binding: it ends as an
+  unknown command. A key the input needs too is bound under a `key_context` set only while the mod wants it.
+  Bindings stay until the app restarts, also those of an earlier version of the mod.
+- `scroll_to_item` on an item taller than the list goes to its top: to follow the end, end the list with an
+  item of its own.
+- A `Popup` that closes gives the keyboard to what had it before it opened.
 - A dialog that closes gives the keyboard to the pane's terminal, under the chat. Mods learn of
   dialogs only from `herdr-app status`.
 - The `git-bash` and `powershell` blocks show the terminals named `fathom-git-bash` and

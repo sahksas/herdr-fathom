@@ -127,7 +127,7 @@ export default class FathomChat extends View {
     const { address, pane } = props();
     const me = panes().find((p) => p.pane === pane);
     const live = {
-      address, status: me?.status ?? null, focused: Boolean(me?.focused),
+      address, status: me?.status ?? null, focused: Boolean(me?.focused), front: Boolean(this.front),
       doing: terminals().find((t) => t.address === address)?.report?.msg ?? null,
     };
     const key = JSON.stringify(live);

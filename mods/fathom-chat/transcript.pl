@@ -11,6 +11,8 @@
 #   agents <config> <pid> <session> <key>     the session's subagents, once they differ from the
 #                                             key's: {key}, then {id, name, about, color, tool,
 #                                             teammate, working, doing} each, the latest first
+#   history <config>                          the prompts typed in all sessions, oldest first, as
+#                                             history.jsonl has them, long pastes filled in
 #   on <machine> <folder> <mode> ...          one of the above run on another machine, its pictures
 #                                             put into the folder here
 #   keep <folder> <file>...                   copies pictures into the folder: {file} for each
@@ -91,6 +93,22 @@ if ($mode eq 'keep') {
     my ($type) = /\.(\w+)$/;
     my $bytes = slurp($_);
     say_json({ file => defined $bytes ? save($folder, lc $type, $bytes) : undef });
+  }
+  exit;
+}
+
+if ($mode eq 'history') {
+  open my $f, '<:raw', "$args[0]/history.jsonl" or exit;
+  if ((my $over = (-s $f) - 4_194_304) > 0) { seek $f, $over, 0; <$f> }
+  while (my $line = <$f>) {
+    if ($line =~ /"contentHash":/ and my $e = eval { $json->decode($line) }) {
+      for (values %{ $e->{pastedContents} }) {
+        $_->{content} //= slurp("$args[0]/paste-cache/$_->{contentHash}.txt") if ($_->{contentHash} // '') =~ /^\w+$/;
+        utf8::decode($_->{content}) if defined $_->{content} && !utf8::is_utf8($_->{content});
+      }
+      $line = $json->encode($e) . "\n";
+    }
+    print $line if $line =~ /\}\s*\z/;
   }
   exit;
 }

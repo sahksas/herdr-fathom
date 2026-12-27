@@ -12,8 +12,8 @@
 // Under the input are the session's subagents and what each is doing; a press on one shows its own
 // conversation beside this one, in a second Chat that only reads.
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, TextView, TextareaState, Textarea } from "gpui-base";
-import { appHome, checking, exec, hc, home, openOverlay, pickFiles, run, setShared, shared, terminalRows, theme, window } from "herdr";
+import { v_flex, h_flex, ScrollHandle, TextView, InputState, Input, TextareaState, Textarea } from "gpui-base";
+import { appHome, checking, exec, hc, home, openOverlay, run, setShared, shared, terminalRows, theme, window } from "herdr";
 import { readDialog, same } from "./dialog.js";
 
 // How much of the transcript's end is read at first, and how many items show; "Show earlier"
@@ -31,6 +31,12 @@ const DID = {
   Edit: ["Edited", "file"], Write: ["Edited", "file"], NotebookEdit: ["Edited", "file"],
   Grep: ["Searched for", "pattern"], Glob: ["Searched for", "pattern"],
   WebSearch: ["Searched the web", "time"], WebFetch: ["Fetched", "page"],
+};
+// Where Ctrl+R searches, as the terminal calls and orders them.
+const SCOPES = ["everywhere", "session", "project"];
+const ago = (at) => {
+  const m = Math.max(0, Math.floor((Date.now() - at) / 60000));
+  return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
 };
 const MENU_KEYS = ["up", "down", "tab", "enter"];
 // The colors Claude Code gives subagents.
@@ -171,8 +177,11 @@ export default class Chat extends View {
     // Ctrl+Enter (Cmd+Enter on macOS) sends; on Enter the textarea starts a new line itself.
     this.input.on("submit", (e, cx) => e.secondary && this.send(cx));
     this.pick = 0;
+    // While an earlier message is recalled: { list, at, draft, whole }: the messages to go
+    // through, its place there, the draft it took the place of, and whether earlier sessions were read.
+    this.past = null;
     this.input.on("change", (_e, cx) => {
-      this.pick = 0;
+      this.pick = 0; this.past = null;
       this.m.draft = this.input.content();
       if (this.typed()) this.listCommands(cx);
       cx.notify();
@@ -181,12 +190,28 @@ export default class Chat extends View {
     this.input.on("paste_other", (_e, cx) => this.attach(clipboardFiles(), cx));
     // While the command list shows, its keys reach this view before the textarea's own bindings.
     try { cx.bind_keys(MENU_KEYS.map((k) => ({ keystroke: k, action: `fathom-chat::${k}`, context: "FathomChatMenu > Input" }))); } catch {}
+    // Bound only while recalls() says so: a key handled here never gets to the input.
+    try { cx.bind_keys(["up", "down"].map((k) => ({ keystroke: k, action: `fathom-chat::${k}`, context: `FathomChat_${k} > Input` }))); } catch {}
     try { cx.bind_keys(["FathomChat", "FathomChat > Input"].map((context) => ({ keystroke: "escape", action: "fathom-chat::escape", context }))); } catch {}
+    // Ctrl+R's search while it is open: { all, at, scope }, the prompts (null while they are read), the
+    // chosen one's place in found() and the place in SCOPES.
+    this.search = null;
+    this.query = InputState.new({ placeholder: "Search your prompts" });
+    this.query.on("change", (_e, cx) => { if (this.search) this.search.at = 0; cx.notify(); });
+    this.query.on("submit", (_e, cx) => this.search && this.endSearch(this.found()[this.search.at], cx));
+    try {
+      cx.bind_keys([
+        ...["FathomChat", "FathomChat > Input"].map((context) => ({ keystroke: "ctrl-r", action: "fathom-chat::search", context })),
+        ...[["up", "up"], ["down", "down"], ["ctrl-s", "scope"]].map(([keystroke, name]) => ({ keystroke, action: `fathom-chat::${name}`, context: "FathomChatSearch > Input" })),
+      ]);
+    } catch {}
     this.answer = TextareaState.new({ placeholder: "Something else" });
     this.answer.set_auto_grow(1, 5);
-    // Which of the two fields was used last.
-    this.input.on("focus", () => { this.field = this.input; });
-    this.answer.on("focus", () => { this.field = this.answer; });
+    // Which of the fields was used last, whether it has the keyboard, and when it lost it.
+    for (const field of [this.input, this.answer, this.query]) {
+      field.on("focus", () => { this.field = field; this.typing = true; });
+      field.on("blur", () => { this.typing = false; this.leftAt = Date.now(); });
+    }
     this.answer.on("submit", (e, cx) => e.secondary && this.answerText(cx));
     // The texts drawn, in order, and what is selected in them, by id.
     this.texts = [];
@@ -205,6 +230,11 @@ export default class Chat extends View {
   // The pane's focus goes to its terminal, out of sight here: the input takes the keyboard from it.
   update(p) {
     if (p.focused && !this.focused) this.input.focus();
+    // The Popup in main.js gives the keyboard, as it closes, to what had it before: the terminal, maybe.
+    if (this.front && !p.front) setTimeout(() => {
+      if (this.focused && !this.typing && Date.now() - this.leftAt < 500) this.field.focus();
+    }, 100);
+    this.front = p.front;
     this.agent = p.agent;
     this.status = p.status; this.doing = p.doing; this.focused = p.focused;
   }
@@ -258,12 +288,12 @@ export default class Chat extends View {
           this.show(null, cx);
           continue;
         }
-        const stick = !this.m.loaded || this.atEnd();
+        const first = !this.m.loaded, stick = first || this.atEnd();
         if (offset < 0) this.m.start = head.start;
         this.m.offset = Number(head.offset);
         this.m.loaded = true;
         for (const e of entries) this.take(e);
-        if (stick) this.stick(); else this.sticking = false;
+        if (stick) this.stick(first && Boolean(this.dialog)); else this.sticking = false;
         // A conversation not written yet has no file to wait on.
         if (!entries.length && this.m.offset === offset) await pause(500);
       } catch (error) {
@@ -307,11 +337,11 @@ export default class Chat extends View {
       missed = dialog || this.status !== "blocked" ? 0 : missed + 1;
       const unread = missed > 4;
       if ((dialog || unread || this.status !== "blocked") && (JSON.stringify(dialog) !== JSON.stringify(this.dialog ?? null) || unread !== this.unread)) {
-        if (!same(dialog, this.dialog)) this.answer.set_value("");
+        // A new question shows from its top; one whose ticks changed stays where it is.
+        if (!same(dialog, this.dialog)) { this.answer.set_value(""); this.stick(Boolean(dialog)); }
         // The field for an answer goes with its question, and the keyboard with it.
         if (this.dialog && !dialog && this.focused) this.input.focus();
         this.dialog = dialog; this.unread = unread;
-        this.stick();
         cx.notify();
       }
       await this.pause(cx, 250);
@@ -420,12 +450,12 @@ export default class Chat extends View {
     return this.scroll.offset().y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 40;
   }
 
-  // Keeps the newest item in view: the list's last child is always there for it. Markdown gets its
-  // height after it is first drawn, so the list goes on to the end as its rows grow (`sticking`),
-  // until it is scrolled or a tool is opened.
-  stick() {
-    this.sticking = true;
-    this.scroll.scroll_to_item(this.groups().length + this.m.sending.length + 1);
+  // Keeps the list's end in view, or with question what Claude asks. The end is a child of its own:
+  // scrolling to one taller than the list shows its top. Markdown gets its height after it is first
+  // drawn, so this goes on as the rows grow (`sticking`), until the list is scrolled or a tool is opened.
+  stick(question = false) {
+    this.sticking = true; this.toQuestion = question;
+    this.scroll.scroll_to_item(this.groups().length + this.m.sending.length + (question ? 1 : 2));
   }
 
   // The items shown, with tools that follow one another as one: { kind: "tools", tools }.
@@ -470,6 +500,129 @@ export default class Chat extends View {
     this.stick();
   }
 
+  // Whether Up (-1) or Down (1) in the input goes through the messages sent, as in the terminal: on its
+  // first or last row, or while the cursor is where recall() left it. Elsewhere the key is the
+  // input's own, which moves the cursor. The input doesn't tell its rows: they are reckoned.
+  recalls(step) {
+    const text = this.input.value(), { start, end } = this.input.selected_range();
+    if (start !== end || (step > 0 && !this.past)) return false;
+    if (this.past && end === text.length) return true;
+    const room = Math.min(820, (this.width ?? 0) - 40) - 22;
+    const row = (line) => Math.floor([...line].reduce((w, c) => w + (c < "\u2000" ? 7.5 : 14), 0) / room);
+    const before = text.slice(0, end), after = text.slice(end);
+    if (step < 0) return !before.includes("\n") && row(before) === 0;
+    const line = before.split("\n").pop();
+    return !after.includes("\n") && row(line) === row(line + after);
+  }
+
+  // Puts the message sent before (-1) or after (1) the shown one into the input; after the last, the
+  // draft. Before this conversation's come those of earlier sessions in its folder.
+  recall(step, cx) {
+    const past = this.past ?? { draft: this.input.content(), list: [...this.m.items.filter((item) => item.kind === "user"), ...this.m.sending]
+      .map((item) => item.text).filter((text, i, all) => text.trim() && text !== all[i - 1]) };
+    past.at ??= past.list.length;
+    const at = past.at + step;
+    if (at >= 0) return at <= past.list.length && this.fill(past, at, cx);
+    if (past.whole || !this.m.claude) return;
+    past.whole = true;
+    const text = this.input.value();
+    cx.spawn(async (cx) => {
+      const older = (await this.prompts().catch(() => [])).filter((p) => p.project === this.m.cwd && !past.list.includes(p.text));
+      const more = [...new Set(older.map((p) => p.text))].reverse();
+      past.list.unshift(...more);
+      past.at += more.length;
+      // Not over what was typed since.
+      if (more.length && this.input.value() === text) this.fill(past, past.at - 1, cx);
+    });
+  }
+
+  fill(past, at, cx) {
+    this.put(at === past.list.length ? past.draft : past.list[at], cx);
+    past.at = at;
+    this.past = at === past.list.length ? null : past;
+  }
+
+  put(content, cx) {
+    this.input.set_value(content);
+    this.m.draft = this.input.content();
+    const end = this.input.value().length;
+    this.input.set_selected_range({ start: end, end });
+    cx.notify();
+  }
+
+  // The prompts typed into Claude Code with this conversation's account, the latest first.
+  async prompts() {
+    return (await transcript(this.on, ["history", this.m.claude.config])).map((e) => ({
+      text: e.display.replace(/\[(?:Pasted|\.\.\.Truncated) text #(\d+)[^\]]*\]/g, (all, id) => e.pastedContents?.[id]?.content ?? all).trim(),
+      at: e.timestamp, project: e.project, session: e.sessionId,
+    })).filter((p) => p.text).reverse();
+  }
+
+  // Ctrl+R, as in the terminal: a search in those prompts, with an input of its own. Again, it goes to
+  // the next older one.
+  startSearch(cx) {
+    if (this.search) return this.moveSearch(1, cx);
+    if (!this.m.claude) return;
+    const search = (this.search = { all: null, at: 0, scope: 0 });
+    this.query.set_value("");
+    cx.timer.after(0, () => this.query.focus());
+    cx.spawn(async (cx) => {
+      try { search.all = await this.prompts(); }
+      catch (error) { search.all = []; search.problem = `Cannot read them: ${error?.message ?? error}`; }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  // Those that hold every word typed, each text once.
+  found() {
+    const { all, scope } = this.search;
+    const words = this.query.value().toLowerCase().split(/\s+/).filter(Boolean);
+    const seen = new Set();
+    return (all ?? []).filter((p) => {
+      if ((scope === 1 && p.session !== this.m.session) || (scope === 2 && p.project !== this.m.cwd) || seen.has(p.text)) return false;
+      const text = p.text.toLowerCase();
+      return words.every((w) => text.includes(w)) && seen.add(p.text);
+    });
+  }
+
+  moveSearch(step, cx) {
+    this.search.at = Math.max(0, Math.min(this.found().length - 1, this.search.at + step));
+    cx.notify();
+  }
+
+  // Ends the search, with a prompt to use or none: then the draft is still there.
+  endSearch(prompt, cx) {
+    this.search = null;
+    if (prompt) { this.past = null; this.put(prompt.text, cx); }
+    // The input is not in the window before the next frame.
+    cx.timer.after(0, () => this.input.focus());
+    cx.notify();
+  }
+
+  // The search, in the input's place: the latest is at the bottom, by the field, as in the terminal.
+  searchPanel(t) {
+    const { all, at, scope, problem } = this.search;
+    const found = this.found();
+    const from = Math.max(0, Math.min(at - 4, found.length - 9));
+    const shown = found[at];
+    return v_flex().gap(8).key_context("FathomChatSearch")
+      .on_action("fathom-chat::up", (_e, cx) => this.moveSearch(1, cx))
+      .on_action("fathom-chat::down", (_e, cx) => this.moveSearch(-1, cx))
+      .on_action("fathom-chat::scope", (_e, cx) => { this.search.scope = (scope + 1) % SCOPES.length; this.search.at = 0; cx.notify(); })
+      .child(div().px(8).text_size(12).text_color(t.muted).child(`Search prompts · ${SCOPES[scope]}`))
+      .when(!found.length, (el) => el.child(div().px(8).text_size(12).text_color(t.dim).child(problem ?? (all ? "No prompt matches" : "Reading your prompts…"))))
+      .when(Boolean(shown), (el) => el.child(div().max_h(150).overflow_hidden().px(10).py(8).rounded(9).border_1().border_color(t.border)
+        .text_size(12.5).child(shown.text.split("\n").slice(0, 7).join("\n"))))
+      .child(v_flex().children(found.slice(from, from + 9).map((p, i) => h_flex().id(`found-${from + i}`).h(28).px(8).gap(10).rounded(7).items_center().cursor_pointer()
+        .when(from + i === at, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.endSearch(p, cx))
+        .child(div().w(64).flex_none().text_size(12).text_color(t.dim).child(ago(p.at)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(p.text.replace(/\s+/g, " ").slice(0, 200)))).reverse()))
+      .child(div().px(10).py(5).rounded(9).border_1().border_color(t.accent).child(Input.new(this.query).w_full()))
+      .child(div().px(8).text_size(11.5).text_color(t.dim).child("Up and Down to move, Ctrl+S to change scope, Enter to use, Esc to cancel"));
+  }
+
   send(cx) {
     const text = this.input.value().trim();
     const files = this.m.files;
@@ -480,7 +633,7 @@ export default class Chat extends View {
       return cx.notify();
     }
     this.input.set_value("");
-    this.m.draft = null;
+    this.m.draft = null; this.past = null;
     this.m.files = [];
     const message = { text, images: files.map((f) => f.image).filter(Boolean) };
     this.m.sending.push(message);
@@ -593,7 +746,7 @@ export default class Chat extends View {
   // The "/" word that ends at the cursor, when it starts a line or follows a space.
   typed() {
     const { start, end } = this.input.selected_range();
-    if (start !== end) return null;
+    if (start !== end || this.past) return null;
     const word = /(^|\s)\/(\S*)$/.exec(this.input.value().slice(0, end));
     return word ? { start: end - word[2].length - 1, end, query: word[2] } : null;
   }
@@ -620,7 +773,7 @@ export default class Chat extends View {
     const first = Math.max(0, this.m.items.length - this.m.most);
     const earlier = first > 0 || !this.m.start;
     const rows = this.groups().map((item, i, all) => column(this.item(t, item, this.m.items.indexOf(item), all[i + 1]))
-      .on_size_change(() => this.sticking && this.stick()));
+      .on_size_change(() => this.sticking && this.stick(this.toQuestion)));
     this.m.sending.forEach((message, i) => rows.push(column(this.bubble(t, `chat-s-${i}`, message, 0.5))));
 
     // What the terminal is doing, as the list's last child.
@@ -634,14 +787,15 @@ export default class Chat extends View {
           .child(div().flex_1().min_w(0).truncate().child(this.doing || "Working"))
         : div().h(1);
 
-    const list = v_flex().id("chat-list").flex_1().min_h(0).px(20).py(18).gap(16).overflow_y_scrollbar().track_scroll(this.scroll)
+    const list = v_flex().id("chat-list").flex_1().min_h(0).px(20).pt(18).pb(1).gap(16).overflow_y_scrollbar().track_scroll(this.scroll)
         .on_scroll_wheel(() => { this.sticking = false; })
         .child(column(h_flex().justify_center().text_size(12).text_color(t.dim)
           .child(this.m.problem ?? (!this.m.loaded ? "Reading the conversation…"
             : earlier ? button("chat-earlier", "Show earlier", (cx) => this.earlier(cx))
               : rows.length ? "" : "What shall we work on?"))))
         .children(rows)
-        .child(column(now));
+        .child(column(now))
+        .child(div().h(1).flex_none());
     if (this.agent) return v_flex().size_full().min_h(0).min_w(0).child(list);
     const shown = this.side && this.m.agents.find((a) => a.id === this.m.shown);
     const beside = (this.width ?? 0) >= SPLIT;
@@ -652,12 +806,14 @@ export default class Chat extends View {
       // Text takes the keyboard when it is pressed, to copy what is selected: without a selection, the
       // field gets it back.
       .on_mouse_up("left", (_e, cx) => {
-        cx.timer.after(50, () => { if (!this.selected.size && this.focused) (this.dialog ? this.field ?? this.input : this.input).focus(); });
+        cx.timer.after(50, () => { if (!this.selected.size && this.focused) (this.search ? this.query : this.dialog ? this.field ?? this.input : this.input).focus(); });
       })
       .on_drop((e, cx) => this.attach(e.paths, cx))
       // As in the terminal: cancels what Claude asks, or stops it.
-      .key_context("FathomChat").on_action("fathom-chat::escape", (_e, cx) => {
-        if (this.dialog) this.cancel(cx);
+      .key_context("FathomChat").on_action("fathom-chat::search", (_e, cx) => this.startSearch(cx))
+      .on_action("fathom-chat::escape", (_e, cx) => {
+        if (this.search) this.endSearch(null, cx);
+        else if (this.dialog) this.cancel(cx);
         else if (this.status === "working") this.interrupt();
       })
       .min_h(0).min_w(0).overflow_hidden().text_color(t.foreground).text_size(14)
@@ -666,6 +822,8 @@ export default class Chat extends View {
       .child(list)
       .child(h_flex().flex_none().justify_center().px(20).pb(16).pt(4).child(v_flex().w_full().max_w(820).p(10).gap(8)
         .rounded(14).border_1().border_color(t.border).bg(t.raised)
+        .when(Boolean(this.search), (el) => el.child(this.searchPanel(t)))
+        .when(!this.search, (el) => el
         // Up and Down move through the command list, Tab or Enter takes the highlighted one.
         .when(this.matches().length > 0, (el) => MENU_KEYS.reduce((el, k) => el.on_action(`fathom-chat::${k}`, (_e, cx) => {
           const found = this.matches();
@@ -673,16 +831,20 @@ export default class Chat extends View {
           else if (found.length) this.complete(found[this.pick] ?? found[0], cx);
           cx.notify();
         }), el.key_context("FathomChatMenu")))
+        .when(!this.matches().length, (el) => [["up", -1], ["down", 1]].filter(([, step]) => this.recalls(step))
+          .reduce((el, [k, step]) => el.on_action(`fathom-chat::${k}`, (_e, cx) => this.recall(step, cx)), el)
+          .key_context(["up", "down"].filter((k, i) => this.recalls(i ? 1 : -1)).map((k) => `FathomChat_${k}`).join(" ") || "FathomChatInput"))
+        // The cursor may have moved, which the input doesn't tell.
+        .on_key_up((_e, cx) => cx.notify()).on_mouse_up("left", (_e, cx) => cx.notify())
         .child(this.commandList(t))
         .when(this.m.files.length > 0, (el) => el.child(this.attached(t)))
         .child(Textarea.new(this.input).token((token) => (token.token.id.startsWith("cmd:") ? this.chip(t, token.token.text).h(token.line_height) : null)))
         .child(h_flex().items_center().gap(8)
-          .child(button("chat-attach", "Attach", (cx) => this.attach(pickFiles({ prompt: "Attach", multiple: true }), cx)))
-          .child(div().flex_1().text_size(11.5).text_color(t.dim).child(`${window()?.platform === "macos" ? "Cmd" : "Ctrl"}+Enter to send`))
+          .child(div().flex_1())
           .when(status === "working", (el) => el.child(button("chat-stop", "Stop", () => this.interrupt())))
           .child(h_flex().id("chat-send").h(28).px(12).rounded(7).items_center().text_size(12).font_semibold()
             .bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.85))
-            .on_click((_e, cx) => this.send(cx)).child("Send")))))
+            .on_click((_e, cx) => this.send(cx)).child("Send"))))))
       .child(this.agentList(t))))
       .when(Boolean(shown), (el) => el.child(v_flex().h_full().min_h(0).min_w(0)
         .when(beside, (el) => el.w(this.width * 0.46).flex_none().border_l(1).border_color(t.border))
