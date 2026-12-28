@@ -73,7 +73,8 @@ working and accent `#f6e634`, blocked `#ffbccd`, done `#7ee6e6`.
   app home, an array of `{label, on, config}`: the machine (this computer when left out) and the
   account's `CLAUDE_CONFIG_DIR` (`~/` allowed); without the file, this computer's account, unlabelled.
   Bars fill `done` color, `working` from 75%, `blocked` from 90%. Hover shows the exact figure and the
-  reset time. An account without a Claude subscription shows nothing.
+  reset time. An account whose usage can't be read (logged out, no subscription) shows `--` after its
+  label, with the reason on hover, and all are asked again every 30s until it can.
 - Files: a filter box under the title matches file paths in the whole folder (Git's tracked and
   untracked files, ignored ones left out; outside a repository, only the open folders), name matches
   first, at most 200. Enter opens the first match, Esc or × clears it. Folders holding a change get

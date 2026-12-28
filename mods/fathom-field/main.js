@@ -25,6 +25,8 @@ const BUSY = 75;
 const FULL = 90;
 
 const USAGE_MS = 5 * 60 * 1000;
+// While an account's usage can't be read, all are read again after this.
+const RETRY_MS = 30 * 1000;
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const BAR = 72;
 // Asks Claude Code for what /usage shows, without sending anything to a model, saving a session or
@@ -55,7 +57,7 @@ async function readUsage({ on, config }) {
     { on, timeout: 60000 });
   const line = r.stdout.split(/\r?\n/).find((l) => l.includes('"control_response"'));
   const limits = JSON.parse(line ?? "null")?.response?.response?.rate_limits;
-  if (!limits) throw new Error(r.stderr);
+  if (!limits) throw new Error(r.stderr.trim() || "Claude Code gave no usage: is this account logged in?");
   return [["week", limits.seven_day], ...(limits.model_scoped ?? []).map((m) => [m.display_name.toLowerCase(), m])]
     .filter(([, l]) => l && l.utilization !== null)
     .map(([name, l]) => ({ name, used: l.utilization_precise ?? l.utilization, resets: Date.parse(l.resets_at) }));
@@ -103,18 +105,24 @@ export default class FathomField extends View {
     this.usage = null;
     this.poll(cx);
     cx.timer.every(POLL_MS, (later) => this.poll(later));
+    this.usageAt = 0;
     this.pollUsage(cx);
-    cx.timer.every(USAGE_MS, (later) => this.pollUsage(later));
+    cx.timer.every(RETRY_MS, (later) => {
+      if (this.usage?.some((a) => a.problem) || Date.now() - this.usageAt >= USAGE_MS) this.pollUsage(later);
+    });
   }
 
   pollUsage(cx) {
     if (this.readingUsage || window()?.visible === false) return;
     this.readingUsage = true;
+    this.usageAt = Date.now();
     cx.spawn(async (cx) => {
-      // An account shows nothing while Claude Code can't tell, as with no subscription; a broken file, none.
+      // An account shows "--" while Claude Code can't tell, as when logged out; a broken file shows none.
       try {
         const accounts = JSON.parse(await readTextFile(ACCOUNTS()).catch(() => "[{}]"));
-        this.usage = await Promise.all(accounts.map(async (a) => ({ label: a.label, windows: await readUsage(a).catch(() => []) })));
+        this.usage = await Promise.all(accounts.map((a) => readUsage(a).then(
+          (windows) => ({ label: a.label, windows }),
+          (error) => ({ label: a.label, windows: [], problem: String(error?.message ?? error) }))));
       } catch { this.usage = null; }
       this.readingUsage = false;
       cx.notify();
@@ -122,9 +130,9 @@ export default class FathomField extends View {
   }
 
   // Per account: its label, each weekly window's bar, filled in the done color and louder from BUSY
-  // and FULL percent, then the time left until the plan's week resets.
+  // and FULL percent, then the time left until the plan's week resets. Without a reading, "--" and why.
   usageMeters(t) {
-    return h_flex().gap(18).items_center().children((this.usage ?? []).filter((a) => a.windows.length > 0).map((a) =>
+    return h_flex().gap(18).items_center().children((this.usage ?? []).filter((a) => a.problem || a.windows.length > 0).map((a) =>
       h_flex().gap(12).items_center()
         .when(Boolean(a.label), (el) => el.child(div().text_color(t.foreground).child(a.label)))
         .children(a.windows.map((u) => {
@@ -140,7 +148,8 @@ export default class FathomField extends View {
               .child(div().absolute().left(BAR * pace - 0.5).top(-2).w(1).h(9).bg(t.foreground)))
             .child(div().text_color(color).child(`${Math.round(u.used)}%`));
         }))
-        .child(div().text_color(t.dim).child(until(a.windows[0].resets)))));
+        .when(Boolean(a.problem), (el) => el.tooltip(a.problem))
+        .child(div().text_color(t.dim).child(a.problem ? "--" : until(a.windows[0].resets)))));
   }
 
   // One reading. The CPU use is the share of the time since the last reading that was not idle.
